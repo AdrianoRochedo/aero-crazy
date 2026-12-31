@@ -1,14 +1,28 @@
 # Aero Crazy
 
-Jogo original de voo por rios, mar, montanhas e cidades, em Blood (WebAssembly) e WebGL2.
+Jogo original de voo por rios, mar, montanhas e cidades, com imagem em WebGL2 e dois núcleos equivalentes em WebAssembly: um em Blood, outro em C# com .NET 11.
 
-**Jogar:** abra `jogar.html` com dois cliques.
+**Jogar:** abra `jogar.html` (Blood) ou `jogar-dotnet.html` (.NET) com dois cliques. O jogo é o mesmo.
+
+**Comparar:** abra `comparar.html` e clique em Medir.
 
 **Controles:** ← → ou A/D viram, ↑ ↓ ou W/S aceleram e freiam, espaço atira, no F-22 F lança o míssil e Q troca entre AIM-120 e AIM-9, T troca de avião, C troca de câmera, P pausa, M muda o som, Enter começa.
 
-## Componentes
+## Pastas
 
-`core/` (Blood): regras e geometria. Cada arquivo tem um tipo com seus dados e métodos.
+| Pasta | Conteúdo |
+|---|---|
+| `blood/` | Núcleo em Blood (`core/`) e sua ponte com o navegador (`bridge.js`) |
+| `dotnet/` | Núcleo em C# (`AeroCrazy/`) e sua ponte (`bridge.js`) |
+| `web/` | O que é comum: imagem, som e telas, em JavaScript |
+| `compare/` | Conferência de igualdade e medição das duas versões |
+| `tools/` | Como cada versão é compilada e empacotada |
+
+As duas pontes têm uma classe `Engine` com as mesmas funções. `web/src/core.js` usa qualquer uma delas, sem saber a linguagem.
+
+## Núcleo em Blood: `blood/core/`
+
+Cada arquivo tem um tipo com seus dados e métodos.
 
 | Arquivo | Papel |
 |---|---|
@@ -31,6 +45,22 @@ Jogo original de voo por rios, mar, montanhas e cidades, em Blood (WebAssembly) 
 | `exports` | Única fronteira com o navegador |
 | `vec3`, `mat4`, `scalar` | Matemática |
 
+## Núcleo em C#: `dotnet/AeroCrazy/`
+
+Uma classe por arquivo.
+
+| Pasta | Papel |
+|---|---|
+| `Numerics` | Vetor, matriz e funções de apoio |
+| `Landscape` | Rio, relevo (uma classe por cenário), cidade, árvores, malhas do chão e da água |
+| `Flight` | Avião, comandos e câmeras |
+| `Combat` | Tiros, mísseis, mira, portas e arsenal do F-22 |
+| `Match` | Partida, regras, encontros, colisões e o mundo que junta tudo |
+| `Models` | Modelos 3D |
+| `Browser` | Fronteira com o navegador e escrita de cada quadro |
+
+Diferença de desenho: Blood não tem variáveis globais, então a partida é gravada e lida a cada quadro. Em C#, ela vive em objetos entre os quadros.
+
 `web/src/` (JavaScript): imagem, som e telas.
 
 | Arquivo | Papel |
@@ -40,19 +70,28 @@ Jogo original de voo por rios, mar, montanhas e cidades, em Blood (WebAssembly) 
 | `sound` | Motor, ambiente, efeitos e trilha, sintetizados na hora |
 | `renderer`, `sky`, `terrain`, `water`, `aircraft`, `armament`, `cockpit`, `encounters`, `effects`, `weather` | Desenho da cena |
 | `machine_material`, `atmosphere`, `gl` | Materiais, luz e WebGL |
-| `core`, `game`, `main` | Ponte com o Blood e ciclo principal |
+| `core`, `assets`, `game`, `main` | Acesso ao núcleo e ciclo principal |
 
 ## Criar um cenário
 
-1. Valores em `core/relief.blood` e, se preciso, uma fórmula em `core/landforms.blood`.
-2. Um item em `SCENERIES`, em `web/src/catalogs.js`. O menu se atualiza sozinho.
-
-Cenário, condição, modo e avião combinam livremente.
+1. Blood: valores em `blood/core/relief.blood` e, se preciso, uma fórmula em `landforms.blood`.
+2. C#: uma classe que herda de `Relief`, em `dotnet/AeroCrazy/Landscape/`.
+3. Um item em `SCENERIES`, em `web/src/catalogs.js`. O menu se atualiza sozinho.
 
 ## Compilar
 
-Requer Blood 0.0.28, Clang 16+ com `wasm-ld` e Node.js.
+Requer Node.js e, para cada versão:
 
-    node build.mjs
+- Blood 0.0.28 e Clang 16+ com `wasm-ld`.
+- SDK do .NET 11 com `dotnet workload install wasm-tools`.
 
-Testes do núcleo: `cd core` e `blood test`.
+```
+node build.mjs            # as duas páginas
+node build.mjs dotnet     # só uma
+node compare/build.mjs    # comparar.html, com o C# também sem AOT
+node compare/parity.mjs   # confere se os dois núcleos produzem o mesmo jogo
+```
+
+Testes do núcleo em Blood: `cd blood/core` e `blood test`. O núcleo em C# é conferido contra o de Blood por `parity.mjs`.
+
+O C# usa a compilação antecipada (AOT) do .NET para navegador, ligada por `RunAOTCompilation` no projeto.

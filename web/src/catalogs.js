@@ -4,7 +4,7 @@
  */
 
 /**
- * Cenário: `code` escolhe o relevo em core/relief.blood; `colors` pinta terra, água e céu.
+ * Cenário: `code` escolhe o relevo em blood/core/relief.blood e dotnet/AeroCrazy/Landscape; `colors` pinta terra, água e céu.
  * `tree`, `arch` e `spire` são os modelos do lugar; `rock` diz se arco e agulha são de pedra.
  */
 export const SCENERIES = [
@@ -47,13 +47,13 @@ export const CONDITIONS = [
     uHalo: [.02, .02, .03], uFogDensity: .0019, uLevel: .34, uCloud: .20, uRain: 1, uStorm: 1, uGlowGain: 1.3 } },
 ];
 
-/** Modo: as regras de cada um ficam em core/rules.blood. */
+/** Modo: as regras de cada um ficam em rules.blood e Rules.cs. */
 export const MODES = [
   { id: 'guerra', name: 'Guerra', tour: false, about: 'Derrube as máquinas, desvie dos obstáculos e atravesse os anéis para reabastecer.' },
   { id: 'passeio', name: 'Passeio', tour: true, about: 'Voe livre e aproveite a paisagem, sem inimigos e sem gastar combustível.' },
 ];
 
-/** Avião: malhas de core/ e pintura. `voice` escolhe o som do motor. */
+/** Avião: malhas do núcleo e pintura. `voice` escolhe o som do motor. */
 export const AIRCRAFT = [
   { id: 'dupla-cauda', name: 'Dupla cauda', body: 0, propeller: 1, voice: 'helice', cockpit: 'classica',
     livery: { uPaint: [.028, .155, .165], uPaintAlt: [.045, .20, .20], uTrim: [.68, .27, .055], uCamo: 0, uStripes: 1, uGlass: [.012, .02, .026] } },

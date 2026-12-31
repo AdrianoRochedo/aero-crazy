@@ -2,12 +2,11 @@ import { Core } from './core.js';
 import { Game } from './game.js';
 import { Settings } from './settings.js';
 
+// `Engine` vem de blood/bridge.js ou dotnet/bridge.js; build.mjs escolhe qual entra na página.
 const SEED = 7;
 try {
-  const embedded = globalThis.CANYON_WASM;
-  const bytes = embedded ? Uint8Array.from(atob(embedded), (c) => c.charCodeAt(0)) : await (await fetch('canyon.wasm')).arrayBuffer();
   const settings = new Settings();
-  const game = new Game(await Core.load(bytes, SEED, Core.place(settings)), document, settings);
+  const game = new Game(new Core(await Engine.load(), SEED, Core.place(settings)), document, settings);
   game.start();
   globalThis.game = game;
 } catch (error) {

@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aero Crazy: Blood e .NET 11</title>
+<style>
+body { margin: 0; padding: 40px clamp(16px, 5vw, 72px); background: #f6f1e7; color: #221c17; font: 17px/1.5 system-ui, sans-serif; }
+main { max-width: 860px; margin: 0 auto; }
+h1 { margin: 0 0 8px; font-size: clamp(28px, 4vw, 40px); line-height: 1.15; }
+p { max-width: 66ch; }
+button { padding: 11px 24px; border: 0; border-radius: 6px; background: #b03d21; color: #fff; font: 600 17px system-ui, sans-serif; cursor: pointer; }
+button:disabled { background: #6d625a; cursor: default; }
+button:focus-visible { outline: 3px solid #221c17; outline-offset: 2px; }
+.scroll { overflow-x: auto; margin: 28px 0; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { padding: 11px 12px; border-bottom: 1px solid #cfc4b2; text-align: right; white-space: nowrap; }
+th:first-child { text-align: left; white-space: normal; font-weight: 500; }
+thead th { font-weight: 650; border-bottom: 2px solid #221c17; }
+td.best { font-weight: 700; color: #17663f; }
+#where { color: #5a4f46; font-size: 15px; }
+iframe { display: none; }
+</style>
+</head>
+<body><main>
+<h1>Aero Crazy: Blood e .NET 11</h1>
+<p>Mede o núcleo do jogo neste computador, com o mesmo voo e os mesmos cenários nas três versões. A imagem fica de fora, porque é igual em todas. Feche outros programas pesados e deixe esta aba visível.</p>
+<button id="start" type="button">Medir</button>
+<p id="status" role="status"></p>
+<div class="scroll"><table><thead></thead><tbody></tbody></table></div>
+<p id="where"></p>
+</main>
+<script>/* dados */</script>
+<script>
+const ROWS = [
+  ['Simular um quadro', 'step', 3, 'ms'], ['Quadro mais lento', 'slowest', 1, 'ms'], ['Criar um trecho de 160 m do cenário', 'terrain', 1, 'ms'],
+  ['Criar os 21 modelos 3D', 'models', 0, 'ms'], ['Abrir o núcleo', 'load', 0, 'ms'], ['Tamanho comprimido', 'compressed', 0, 'KB'], ['Tamanho aberto', 'size', 0, 'KB'],
+];
+const ROUNDS = 3;
+const $ = (selector) => document.querySelector(selector);
+const results = VERSIONS.map(({ size, compressed }) => ({ size: size / 1024, compressed: compressed / 1024 }));
+
+function show() {
+  $('thead').innerHTML = `<tr><th></th>${VERSIONS.map(({ title }) => `<th>${title}</th>`).join('')}</tr>`;
+  $('tbody').innerHTML = ROWS.map(([label, key, digits, unit]) => {
+    const values = results.map((result) => result[key]);
+    const best = Math.min(...values);
+    return `<tr><th scope="row">${label}</th>${values.map((value) => value === undefined ? '<td>·</td>'
+      : `<td class="${value === best ? 'best' : ''}">${value.toLocaleString('pt-BR', { minimumFractionDigits: digits, maximumFractionDigits: digits })} ${unit}</td>`).join('')}</tr>`;
+  }).join('');
+}
+
+const measure = ({ page }) => new Promise((resolve, reject) => {
+  const frame = document.createElement('iframe');
+  addEventListener('message', ({ data }) => { frame.remove(); data.error ? reject(new Error(data.error)) : resolve(data.result); }, { once: true });
+  frame.srcdoc = page;
+  document.body.append(frame);
+});
+const median = (list) => list.toSorted((a, b) => a - b)[Math.floor(list.length / 2)];
+
+$('#start').addEventListener('click', async () => {
+  $('#start').disabled = true;
+  try {
+    const rounds = VERSIONS.map(() => []);
+    for (let round = 0; round < ROUNDS; round++) for (const [i, version] of VERSIONS.entries()) {
+      $('#status').textContent = `Rodada ${round + 1} de ${ROUNDS}: ${version.title}`;
+      rounds[i].push(await measure(version));
+      for (const key of Object.keys(rounds[i][0])) results[i][key] = median(rounds[i].map((result) => result[key]));
+      show();
+    }
+    $('#status').textContent = 'Pronto. Cada tempo é o do meio entre as três rodadas.';
+    $('#where').textContent = `Medido em ${navigator.userAgent}, com ${navigator.hardwareConcurrency} processadores lógicos.`;
+    globalThis.finished = results;
+  } catch (error) { $('#status').textContent = `A medição parou. ${error.message}`; }
+  $('#start').disabled = false;
+});
+show();
+</script>
+</body>
+</html>
