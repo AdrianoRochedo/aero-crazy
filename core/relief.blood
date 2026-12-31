@@ -1,0 +1,46 @@
+namespace canyon
+
+/// Família de relevo: cada uma tem sua própria fórmula em `landforms.blood`.
+@derive(Copy, Eq)
+pub enum Landform {
+    Canyon
+    Islands
+    Fjord
+    City
+}
+
+/// Forma de um cenário. Um cenário novo é um novo conjunto destes valores.
+@derive(Copy)
+pub struct Relief {
+    pub form: Landform
+    /// Multiplica a largura do curso d'água.
+    pub width: f32
+    /// Até onde se pode voar para os lados, a partir da margem da rota.
+    pub reach: f32
+    /// Meia largura da água desenhada; 0 acompanha as margens.
+    pub sea: f32
+    /// Detalhe perto do rio (0,42) ou por igual até a borda (1).
+    pub spread: f32
+    pub tree_floor: f32
+    pub tree_ceiling: f32
+    pub tree_density: f32
+}
+
+/// 0 Cânion Rubro, 1 Arquipélago Esmeralda, 2 Fiordes da Aurora, 3 Porto Lume.
+pub fn Relief.of_scenery(scenery: u32) -> Relief {
+    match scenery {
+        1 => Relief { form: .Islands, width: 1.45, reach: 182.0, sea: 330.0, spread: 0.85, tree_floor: 1.3, tree_ceiling: 200.0, tree_density: 0.62 }
+        2 => Relief { form: .Fjord, width: 1.3, reach: 1000.0, sea: 0.0, spread: 0.42, tree_floor: 1.0, tree_ceiling: 85.0, tree_density: 0.6 }
+        3 => Relief { form: .City, width: 1.1, reach: 1000.0, sea: 0.0, spread: 0.42, tree_floor: 2.0, tree_ceiling: 60.0, tree_density: 0.6 }
+        _ => Relief { form: .Canyon, width: 1.0, reach: 1000.0, sea: 0.0, spread: 0.42, tree_floor: 0.7, tree_ceiling: 500.0, tree_density: 0.54 }
+    }
+}
+
+/// Lugar e altura do sol escolhidos no menu, em um só número: cenário + 16 x sol.
+@derive(Copy)
+pub struct Setting {
+    pub scenery: u32
+    pub low_sun: bool
+}
+
+pub fn Setting.decode(code: u32) -> Setting { Setting { scenery: code % 16, low_sun: code / 16 == 1 } }

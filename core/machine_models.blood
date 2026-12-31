@@ -1,0 +1,160 @@
+namespace canyon
+
+pub const GLOW: f32 = 5.0
+
+/// Peças comuns às máquinas do cânion.
+pub struct Parts {}
+
+/// Aro fechado no plano xy (vertical) ou xz (deitado).
+pub fn Parts.hoop(mut b: MeshBuilder, at: Vec3, radius: f32, thick: f32, flat: bool, material: f32) {
+    let rings: Vec<Ring> = []
+    for i in 0..33 {
+        let a: f32 = 6.2831853 * i.to_f32() / 32.0
+        let points: Vec<Vec3> = []
+        for k in 0..8 {
+            let t: f32 = 6.2831853 * k.to_f32() / 8.0
+            let r: f32 = radius + thick * std.f32.cos(t)
+            let side: f32 = thick * std.f32.sin(t)
+            let u: f32 = r * std.f32.cos(a)
+            let v: f32 = r * std.f32.sin(a)
+            points.push(if flat { at.add(Vec3.of(u, side * 1.8, v)) } else { at.add(Vec3.of(u, v, side)) })
+        }
+        rings.push(Ring { points: points })
+    }
+    b.loft(rings, material)
+}
+
+/// Bloco afunilado: base em `y0`, topo em `y1`.
+pub fn Parts.block(mut b: MeshBuilder, at: Vec3, y1: f32, half0: Vec3, half1: Vec3, material: f32) {
+    let rings: Vec<Ring> = []
+    rings.push(Parts.slab(at, half0))
+    rings.push(Parts.slab(Vec3.of(at.x, y1, at.z), half1))
+    b.loft_faceted(rings, material)
+    b.cap(rings[1], Vec3.of(0.0, 1.0, 0.0), material)
+}
+
+priv fn Parts.slab(at: Vec3, half: Vec3) -> Ring {
+    let points: Vec<Vec3> = []
+    points.push(at.add(Vec3.of(half.x, 0.0, half.z)))
+    points.push(at.add(Vec3.of(-half.x, 0.0, half.z)))
+    points.push(at.add(Vec3.of(-half.x, 0.0, -half.z)))
+    points.push(at.add(Vec3.of(half.x, 0.0, -half.z)))
+    Ring { points: points }
+}
+
+/// Haste entre dois pontos.
+pub fn Parts.rod(mut b: MeshBuilder, from: Vec3, to: Vec3, radius: f32, material: f32) {
+    let dir: Vec3 = to.sub(from).normalized()
+    let pick: Vec3 = if absf(dir.y) > 0.8 { Vec3.of(1.0, 0.0, 0.0) } else { Vec3.of(0.0, 1.0, 0.0) }
+    let u: Vec3 = dir.cross(pick).normalized()
+    let v: Vec3 = dir.cross(u)
+    let rings: Vec<Ring> = []
+    for end in 0..2 {
+        let points: Vec<Vec3> = []
+        for k in 0..6 {
+            let t: f32 = 1.0471976 * k.to_f32()
+            let c: Vec3 = if end == 0 { from } else { to }
+            points.push(c.add(u.scale(radius * std.f32.cos(t))).add(v.scale(radius * std.f32.sin(t))))
+        }
+        rings.push(Ring { points: points })
+    }
+    b.loft(rings, material)
+}
+
+/// Sentinela: casco em lente com três rotores carenados e um olho luminoso.
+pub struct DroneModel {}
+
+pub fn DroneModel.build() -> MeshBuilder {
+    let b: MeshBuilder = MeshBuilder.new()
+    let ys: [f32; 6] = [-0.7, -0.5, -0.1, 0.25, 0.6, 0.72]
+    let rs: [f32; 6] = [0.05, 0.75, 1.3, 1.2, 0.5, 0.05]
+    let hull: Vec<Ring> = []
+    for i in 0..6 {
+        let points: Vec<Vec3> = []
+        for k in 0..6 {
+            let a: f32 = 1.0471976 * k.to_f32()
+            points.push(Vec3.of(rs[i] * std.f32.cos(a), ys[i], rs[i] * std.f32.sin(a)))
+        }
+        hull.push(Ring { points: points })
+    }
+    b.loft_faceted(hull, PAINT)
+    Parts.hoop(mut b, Vec3.of(0.0, 0.1, 0.0), 1.27, 0.1, true, GLOW)
+    for i in 0..3 {
+        let a: f32 = 2.0943951 * i.to_f32() + 0.5235988
+        let hub: Vec3 = Vec3.of(2.7 * std.f32.cos(a), 0.15, 2.7 * std.f32.sin(a))
+        Parts.hoop(mut b, hub, 1.15, 0.13, true, TRIM)
+        Parts.rod(mut b, Vec3.of(0.0, 0.1, 0.0), hub, 0.14, METAL)
+        for k in 0..3 {
+            let t: f32 = 2.0943951 * k.to_f32() + a
+            Parts.rod(mut b, hub, hub.add(Vec3.of(1.05 * std.f32.cos(t), 0.0, 1.05 * std.f32.sin(t))), 0.06, METAL)
+        }
+    }
+    b
+}
+
+/// Draga: plataforma mineradora com torre alta e roda de caçambas.
+pub struct DredgerModel {}
+
+pub fn DredgerModel.build() -> MeshBuilder {
+    let b: MeshBuilder = MeshBuilder.new()
+    for side in 0..2 {
+        let k: f32 = if side == 0 { -1.0 } else { 1.0 }
+        Parts.block(mut b, Vec3.of(k * 3.6, -1.0, 0.0), 1.6, Vec3.of(1.1, 0.0, 7.2), Vec3.of(1.5, 0.0, 8.0), PAINT)
+        Parts.rod(mut b, Vec3.of(k * 2.4, 2.0, 1.5), Vec3.of(k * 0.7, 14.6, 0.2), 0.22, METAL)
+        Parts.rod(mut b, Vec3.of(k * 2.4, 2.0, -2.5), Vec3.of(k * 0.7, 14.6, -0.8), 0.22, METAL)
+        Parts.rod(mut b, Vec3.of(k * 1.9, 5.8, 1.1), Vec3.of(-k * 1.4, 9.4, 0.7), 0.13, METAL)
+    }
+    Parts.block(mut b, Vec3.of(0.0, 1.4, 0.0), 2.1, Vec3.of(4.9, 0.0, 6.2), Vec3.of(4.9, 0.0, 6.2), TRIM)
+    Parts.block(mut b, Vec3.of(0.0, 2.0, 3.6), 5.4, Vec3.of(2.6, 0.0, 2.0), Vec3.of(1.9, 0.0, 1.5), PAINT)
+    Parts.block(mut b, Vec3.of(0.0, 5.4, 3.6), 6.0, Vec3.of(1.7, 0.0, 1.3), Vec3.of(1.7, 0.0, 1.3), GLOW)
+    Parts.block(mut b, Vec3.of(0.0, 12.0, -0.3), 14.8, Vec3.of(1.3, 0.0, 1.3), Vec3.of(1.7, 0.0, 1.7), PAINT)
+    Parts.block(mut b, Vec3.of(0.0, 14.8, -0.3), 15.3, Vec3.of(0.9, 0.0, 0.9), Vec3.of(0.4, 0.0, 0.4), GLOW)
+    Parts.hoop(mut b, Vec3.of(0.0, 4.6, -6.4), 3.1, 0.34, false, TRIM)
+    for i in 0..8 {
+        let a: f32 = 0.7853982 * i.to_f32()
+        let rim: Vec3 = Vec3.of(3.1 * std.f32.cos(a), 4.6 + 3.1 * std.f32.sin(a), -6.4)
+        Parts.rod(mut b, Vec3.of(0.0, 4.6, -6.4), rim, 0.12, METAL)
+        Parts.block(mut b, rim.add(Vec3.of(0.0, -0.45, 0.0)), rim.y + 0.45, Vec3.of(0.45, 0.0, 0.7), Vec3.of(0.6, 0.0, 0.8), METAL)
+    }
+    b
+}
+
+/// Anel de combustível suspenso por um balão. O avião passa por dentro.
+pub struct FuelRingModel {}
+
+pub fn FuelRingModel.build() -> MeshBuilder {
+    let b: MeshBuilder = MeshBuilder.new()
+    Parts.hoop(mut b, Vec3.of(0.0, 0.0, 0.0), 7.6, 0.34, false, GLOW)
+    Parts.hoop(mut b, Vec3.of(0.0, 0.0, 0.0), 8.2, 0.24, false, METAL)
+    let balloon: Vec<Ring> = []
+    for i in 0..15 {
+        let a: f32 = 3.1415927 * i.to_f32() / 14.0
+        let r: f32 = 3.0 * std.f32.sin(a) + 0.02
+        balloon.push(Ring.oval(0.0, 13.4, -5.0 * std.f32.cos(a), r, r, 20))
+    }
+    b.loft(balloon, PAINT)
+    for side in 0..2 {
+        let k: f32 = if side == 0 { -1.0 } else { 1.0 }
+        Parts.rod(mut b, Vec3.of(k * 4.6, 6.8, 0.0), Vec3.of(k * 1.6, 11.0, 0.0), 0.07, METAL)
+        Parts.block(mut b, Vec3.of(k * 8.4, -1.5, 0.0), 1.5, Vec3.of(0.5, 0.0, 0.5), Vec3.of(0.5, 0.0, 0.5), TRIM)
+    }
+    b
+}
+
+pub struct ShotModel {}
+
+pub fn ShotModel.build() -> MeshBuilder {
+    let b: MeshBuilder = MeshBuilder.new()
+    let rings: Vec<Ring> = []
+    rings.push(Ring.oval(0.0, 0.0, -2.6, 0.02, 0.02, 8))
+    rings.push(Ring.oval(0.0, 0.0, -1.6, 0.2, 0.2, 8))
+    rings.push(Ring.oval(0.0, 0.0, 2.6, 0.02, 0.02, 8))
+    b.loft(rings, GLOW)
+    b
+}
+
+test "as maquinas cabem nos buffers do navegador" {
+    assert DredgerModel.build().data.len() < 160000
+    assert DroneModel.build().data.len() < 160000
+    assert FuelRingModel.build().data.len() < 160000
+}

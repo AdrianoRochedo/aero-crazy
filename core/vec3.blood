@@ -1,0 +1,22 @@
+namespace canyon
+
+/// Vetor 3D usado por todos os componentes.
+@derive(Copy)
+pub struct Vec3 {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+}
+
+pub fn Vec3.of(x: f32, y: f32, z: f32) -> Vec3 { Vec3 { x: x, y: y, z: z } }
+pub fn Vec3.add(a: Vec3, b: Vec3) -> Vec3 { Vec3.of(a.x + b.x, a.y + b.y, a.z + b.z) }
+pub fn Vec3.sub(a: Vec3, b: Vec3) -> Vec3 { Vec3.of(a.x - b.x, a.y - b.y, a.z - b.z) }
+pub fn Vec3.scale(a: Vec3, k: f32) -> Vec3 { Vec3.of(a.x * k, a.y * k, a.z * k) }
+pub fn Vec3.dot(a: Vec3, b: Vec3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+pub fn Vec3.cross(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3.of(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+}
+pub fn Vec3.normalized(a: Vec3) -> Vec3 {
+    let len: f32 = std.f32.sqrt(a.dot(a))
+    if len < 0.000001 { Vec3.of(0.0, 1.0, 0.0) } else { a.scale(1.0 / len) }
+}

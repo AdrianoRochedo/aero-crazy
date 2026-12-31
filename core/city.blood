@@ -1,0 +1,70 @@
+namespace canyon
+
+pub const BLOCK: f32 = 36.0
+pub const LANES: u64 = 4
+
+/// Um prédio de Porto Lume.
+@derive(Copy)
+pub struct Building {
+    pub x: f32
+    pub s: f32
+    pub half_w: f32
+    pub half_d: f32
+    pub height: f32
+    pub tint: f32
+    pub style: f32
+}
+
+/// Traçado urbano: quarteirões que acompanham o canal dos dois lados.
+@derive(Copy)
+pub struct City {
+    pub river: River
+    pub noise: Noise
+}
+
+pub fn City.building(c: City, block: i32, lane: u64, right: bool) -> Building {
+    let s: f32 = (block.to_f32() + 0.5) * BLOCK
+    let id: i32 = lane.to_i32() * 2 + (if right { 1 } else { 0 })
+    let a: f32 = c.noise.hash(block * 7 + 3, id + 300)
+    let b: f32 = c.noise.hash(block * 7 + 4, id + 300)
+    let h: f32 = c.noise.hash(block * 7 + 5, id + 300)
+    let away: f32 = c.river.half_width(s) + 28.0 + lane.to_f32() * 34.0
+    let grand: f32 = c.noise.fbm(s * 0.006 + 30.0, id.to_f32() * 3.1, 2)
+    let rows: f32 = lane.to_f32()
+    let height: f32 = 13.0 + 20.0 * h + rows * 11.0 + smooth(0.42, 0.75, grand) * (36.0 + 74.0 * h * h) * (0.45 + 0.3 * rows)
+    Building {
+        x: c.river.center(s) + (if right { away } else { -away }), s: s
+        half_w: 9.0 + 4.5 * a, half_d: 10.0 + 5.0 * b, height: height, tint: a, style: b
+    }
+}
+
+/// Altura do telhado sobre um ponto, ou 0 se não houver prédio.
+pub fn City.roof(c: City, x: f32, s: f32) -> f32 {
+    let block: i32 = std.f32.floor(s / BLOCK).to_i32()
+    let right: bool = x > c.river.center(s)
+    for lane in 0..LANES {
+        let b: Building = c.building(block, lane, right)
+        if absf(x - b.x) < b.half_w && absf(s - b.s) < b.half_d { return b.height + 4.0 }
+    }
+    0.0
+}
+
+/// Prédios de um trecho: x, y, z, largura, altura, profundidade, cor, estilo.
+pub fn City.write_chunk(c: City, chunk: i32, mut out: [f32]) -> u64 {
+    let from: f32 = chunk.to_f32() * CHUNK_LENGTH
+    let block: i32 = std.f32.floor(from / BLOCK).to_i32()
+    let count: u64 = 0
+    for step in 0..6 {
+        for side in 0..2 {
+            for lane in 0..LANES {
+                let b: Building = c.building(block + step.to_i32(), lane, side == 1)
+                if b.s >= from && b.s < from + CHUNK_LENGTH {
+                    let row: [f32; 8] = [b.x, 4.0, -b.s, b.half_w, b.height, b.half_d, b.tint, b.style]
+                    for k in 0..8 { out[count * 8 + k] = row[k] }
+                    count += 1
+                }
+            }
+        }
+    }
+    count
+}

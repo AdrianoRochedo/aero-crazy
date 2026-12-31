@@ -1,0 +1,107 @@
+namespace canyon
+
+pub const MIN_SPEED: f32 = 32.0
+pub const MAX_SPEED: f32 = 92.0
+pub const CRUISE_ALTITUDE: f32 = 13.0
+/// Maior ângulo em relação à frente, em radianos.
+pub const MAX_TURN: f32 = 0.95
+priv const TURN_RATE: f32 = 1.5
+priv const FULL_BANK: f32 = 0.95
+
+/// Comandos do jogador em um quadro.
+@derive(Copy)
+pub struct Controls {
+    pub steer: f32
+    pub throttle: f32
+    pub fire: bool
+    pub start: bool
+    pub tour: bool
+    pub menu: bool
+    /// Lança o míssil selecionado; `swap` troca o tipo. Só valem no F-22 (`jet`).
+    pub launch: bool
+    pub swap: bool
+    pub jet: bool
+}
+
+pub fn Controls.idle() -> Controls {
+    Controls { steer: 0.0, throttle: 0.0, fire: false, start: false, tour: false, menu: false, launch: false, swap: false, jet: false }
+}
+
+/// Segue o centro do rio na tela inicial.
+pub fn Controls.autopilot(a: Aircraft, river: River) -> Controls {
+    let ahead: f32 = a.s + 45.0
+    let turn: f32 = std.f32.atan2(river.center(ahead) - a.x, 45.0)
+    Controls { steer: clampf((turn - a.yaw) * 3.0, -1.0, 1.0), ..Controls.idle() }
+}
+
+/// Estado e física do avião.
+@derive(Copy)
+pub struct Aircraft {
+    pub x: f32
+    pub y: f32
+    pub s: f32
+    pub yaw: f32
+    pub roll: f32
+    pub pitch: f32
+    pub speed: f32
+    pub prop: f32
+}
+
+pub fn Aircraft.spawn(river: River, s: f32) -> Aircraft {
+    Aircraft { x: river.center(s), y: CRUISE_ALTITUDE, s: s, yaw: river.heading(s), roll: 0.0, pitch: 0.0, speed: 52.0, prop: 0.0 }
+}
+
+/// `course` é a direção do rio: sem comando, o avião se alinha a ela aos poucos.
+/// Só o rumo move o avião para os lados; nada o arrasta.
+pub fn Aircraft.update(mut a: Aircraft, c: Controls, course: f32, dt: f32) {
+    let target_speed: f32 = clampf(a.speed + c.throttle * 40.0, MIN_SPEED, MAX_SPEED)
+    let old_speed: f32 = a.speed
+    a.speed = approach(a.speed, target_speed, 0.9, dt)
+    a.roll = approach(a.roll, c.steer * FULL_BANK, 6.0, dt)
+    // Inclinar é virar. Contra a curva o avião responde mais rápido, para corrigir a tempo.
+    let correcting: bool = c.steer * a.yaw < 0.0
+    a.yaw += a.roll / FULL_BANK * TURN_RATE * (if correcting { 1.6 } else { 1.0 }) * dt
+    if c.steer == 0.0 { a.yaw = approach(a.yaw, course, 1.2, dt) }
+    a.yaw = clampf(a.yaw, -MAX_TURN, MAX_TURN)
+    a.pitch = approach(a.pitch, (a.speed - old_speed) * -0.12, 3.0, dt)
+    a.x += std.f32.sin(a.yaw) * a.speed * dt
+    a.s += std.f32.cos(a.yaw) * a.speed * dt
+    a.y = CRUISE_ALTITUDE + 0.35 * std.f32.sin(a.s * 0.021)
+    a.prop += 46.0 * dt
+    if a.prop > 6.2831853 { a.prop -= 6.2831853 }
+}
+
+pub fn Aircraft.position(a: Aircraft) -> Vec3 { Vec3.of(a.x, a.y, -a.s) }
+
+pub fn Aircraft.model_matrix(a: Aircraft) -> Mat4 {
+    let cp: f32 = std.f32.cos(a.pitch)
+    let fwd: Vec3 = Vec3.of(std.f32.sin(a.yaw) * cp, std.f32.sin(a.pitch), -std.f32.cos(a.yaw) * cp)
+    let flat: Vec3 = fwd.cross(Vec3.of(0.0, 1.0, 0.0)).normalized()
+    let lift: Vec3 = flat.cross(fwd)
+    let cr: f32 = std.f32.cos(a.roll)
+    let sr: f32 = std.f32.sin(a.roll)
+    let right: Vec3 = flat.scale(cr).sub(lift.scale(sr))
+    let up: Vec3 = lift.scale(cr).add(flat.scale(sr))
+    Mat4.from_axes(right, up, fwd.scale(-1.0), a.position())
+}
+
+test "o aviao acelera e respeita o limite" {
+    let a: Aircraft = Aircraft.spawn(River.with_seed(7), 0.0)
+    for i in 0..2000 { a.update(Controls { throttle: 1.0, ..Controls.idle() }, 0.0, 0.016) }
+    assert a.speed > 85.0
+    assert a.speed <= MAX_SPEED
+}
+
+test "um toque muda o rumo e soltar o comando nao inverte a curva" {
+    let a: Aircraft = Aircraft.spawn(River.with_seed(7), 0.0)
+    a.yaw = 0.0
+    for i in 0..30 { a.update(Controls { steer: 1.0, ..Controls.idle() }, 0.0, 0.016) }
+    assert a.yaw > 0.4
+    for i in 0..15 { a.update(Controls.idle(), 0.0, 0.016) }
+    assert a.yaw > 0.3
+    for i in 0..300 {
+        a.update(Controls.idle(), 0.0, 0.016)
+        assert a.yaw > -0.01
+    }
+    assert a.yaw < 0.05
+}

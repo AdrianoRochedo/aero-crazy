@@ -1,0 +1,89 @@
+namespace canyon
+
+pub const PHASE_READY: f32 = 0.0
+pub const PHASE_FLYING: f32 = 1.0
+pub const PHASE_CRASHED: f32 = 2.0
+pub const PHASE_OVER: f32 = 3.0
+pub const START_LIVES: f32 = 3.0
+pub const EXTRA_LIFE_EVERY: f32 = 10000.0
+
+/// Placar e regras de uma partida: fase, pontos, vidas e combustível.
+@derive(Copy)
+pub struct Session {
+    pub phase: f32
+    pub timer: f32
+    pub score: f32
+    pub lives: f32
+    pub fuel: f32
+    pub origin: f32
+    pub clock: f32
+    pub shield: f32
+    pub stage: f32
+    pub next_life: f32
+    pub mode: f32
+}
+
+pub fn Session.ready() -> Session {
+    Session { phase: PHASE_READY, timer: 0.0, score: 0.0, lives: START_LIVES, fuel: 1.0, origin: 0.0, clock: 0.0, shield: 0.0, stage: 1.0, next_life: EXTRA_LIFE_EVERY, mode: MODE_WAR }
+}
+
+pub fn Session.begin(s: f32, clock: f32, mode: f32) -> Session {
+    Session { phase: PHASE_FLYING, origin: s, clock: clock, shield: 2.0, mode: mode, ..Session.ready() }
+}
+
+pub fn Session.rules(g: Session) -> Rules { Rules.of_mode(g.mode) }
+
+pub fn Session.flying(g: Session) -> bool { g.phase == PHASE_FLYING }
+
+/// Soma pontos e devolve se o jogador ganhou uma vida.
+pub fn Session.award(mut g: Session, points: f32) -> bool {
+    g.score += points
+    if g.score < g.next_life { return false }
+    g.next_life += EXTRA_LIFE_EVERY
+    g.lives += 1.0
+    true
+}
+
+/// Gasta combustível: voar rápido consome mais. Devolve se acabou.
+pub fn Session.burn(mut g: Session, speed: f32, dt: f32) -> bool {
+    g.fuel -= (0.010 + speed * 0.00016) * dt
+    if g.fuel > 0.0 { return false }
+    g.fuel = 0.0
+    true
+}
+
+pub fn Session.refuel(mut g: Session) { g.fuel = clampf(g.fuel + 0.5, 0.0, 1.0) }
+
+/// Perde uma vida. Devolve se a partida acabou.
+pub fn Session.crash(mut g: Session) -> bool {
+    g.lives -= 1.0
+    g.timer = 1.7
+    g.phase = if g.lives <= 0.0 { PHASE_OVER } else { PHASE_CRASHED }
+    g.lives <= 0.0
+}
+
+pub fn Session.save(g: Session, mut c: Cursor, mut out: [f32]) {
+    let all: [f32; 11] = [g.phase, g.timer, g.score, g.lives, g.fuel, g.origin, g.clock, g.shield, g.stage, g.next_life, g.mode]
+    for v in all { c.put(mut out, v) }
+}
+
+pub fn Session.load(mut c: Cursor, data: [f32]) -> Session {
+    let v: [f32; 11] = [0.0; 11]
+    for i in 0..11 { v[i] = c.take(data) }
+    Session { phase: v[0], timer: v[1], score: v[2], lives: v[3], fuel: v[4], origin: v[5], clock: v[6], shield: v[7], stage: v[8], next_life: v[9], mode: v[10] }
+}
+
+test "a partida termina na terceira queda" {
+    let g: Session = Session.begin(0.0, 0.0, MODE_WAR)
+    assert !g.crash()
+    assert !g.crash()
+    assert g.crash()
+    assert g.phase == PHASE_OVER
+}
+
+test "dez mil pontos valem uma vida" {
+    let g: Session = Session.begin(0.0, 0.0, MODE_WAR)
+    assert !g.award(9000.0)
+    assert g.award(1500.0)
+    assert g.lives == 4.0
+}

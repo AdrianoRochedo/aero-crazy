@@ -1,0 +1,101 @@
+namespace canyon
+
+/// Cabines vistas por dentro. O olho do piloto é a origem; a frente é -z. Medidas em metros.
+pub struct CockpitParts {}
+
+/// Painel com aba: um perfil lateral estendido em x, com queda suave nas pontas.
+priv fn CockpitParts.dashboard(mut b: MeshBuilder, half: f32, droop: f32, lip: f32) {
+    let ys: [f32; 6] = [-0.172, -0.158, -0.21, -0.62, -0.62, -0.20]
+    let zs: [f32; 6] = [-0.52, -0.60, -1.2, -1.2, -0.64, -0.625]
+    let rings: Vec<Ring> = []
+    for i in 0..13 {
+        let u: f32 = i.to_f32() / 6.0 - 1.0
+        let points: Vec<Vec3> = []
+        for k in 0..6 {
+            let raise: f32 = if k < 2 { lip * (1.0 - smooth(0.12, 0.34, absf(u))) } else { 0.0 }
+            points.push(Vec3.of(u * half, ys[k] - droop * u * u + raise, zs[k]))
+        }
+        rings.push(Ring { points: points })
+    }
+    b.loft_faceted(rings, METAL)
+}
+
+/// Arco da capota, de um lado ao outro.
+priv fn CockpitParts.bow(mut b: MeshBuilder, half: f32, top: f32, z0: f32, z1: f32, radius: f32, material: f32) {
+    let last: Vec3 = Vec3.of(half, -0.42, z0)
+    for i in 1..25 {
+        let a: f32 = 3.1415927 * i.to_f32() / 24.0
+        let rise: f32 = std.f32.sin(a)
+        let next: Vec3 = Vec3.of(half * std.f32.cos(a), -0.42 + (top + 0.42) * rise, mixf(z0, z1, rise))
+        Parts.rod(mut b, last, next, radius, material)
+        last = next
+    }
+}
+
+/// Lateral da cabine, abaixo da linha do vidro.
+priv fn CockpitParts.sill(mut b: MeshBuilder, k: f32, x: f32, y: f32) {
+    Parts.block(mut b, Vec3.of(k * (x + 0.09), -0.8, -0.35), y, Vec3.of(0.10, 0.0, 0.85), Vec3.of(0.07, 0.0, 0.85), PAINT)
+    Parts.rod(mut b, Vec3.of(k * x, y, -1.15), Vec3.of(k * x, y, 0.5), 0.018, METAL)
+}
+
+/// Bico do avião à frente do para-brisa.
+priv fn CockpitParts.nose(mut b: MeshBuilder, wide: f32, tall: f32, length: f32, y: f32) {
+    let rings: Vec<Ring> = []
+    for i in 0..9 {
+        let t: f32 = i.to_f32() / 8.0
+        let r: f32 = std.f32.sqrt(1.0 - t * t * 0.998)
+        rings.push(Ring.oval(0.0, y - 0.10 * t, -1.0 - length * t, wide * r, tall * r, 28))
+    }
+    b.loft(rings, PAINT)
+}
+
+/// Dupla cauda: capota com armação e mostradores redondos de aro de cobre.
+pub struct ClassicCockpit {}
+
+pub fn ClassicCockpit.build() -> MeshBuilder {
+    let b: MeshBuilder = MeshBuilder.new()
+    CockpitParts.dashboard(mut b, 0.72, 0.05, 0.0)
+    CockpitParts.nose(mut b, 0.62, 0.42, 1.7, -0.80)
+    CockpitParts.bow(mut b, 0.70, 0.50, -0.86, -0.62, 0.017, PAINT)
+    CockpitParts.bow(mut b, 0.74, 0.62, -0.10, 0.02, 0.017, PAINT)
+    Parts.rod(mut b, Vec3.of(0.24, 0.40, -0.66), Vec3.of(0.26, 0.53, 0.02), 0.012, PAINT)
+    Parts.rod(mut b, Vec3.of(-0.24, 0.40, -0.66), Vec3.of(-0.26, 0.53, 0.02), 0.012, PAINT)
+    for i in 0..5 {
+        let x: f32 = -0.36 + 0.18 * i.to_f32()
+        Parts.hoop(mut b, Vec3.of(x, -0.292, -0.604), 0.078, 0.007, false, TRIM)
+    }
+    for side in 0..2 { CockpitParts.sill(mut b, if side == 0 { -1.0 } else { 1.0 }, 0.70, -0.30) }
+    b
+}
+
+/// F-22 do Aero Crazy: vidro amplo, visor na linha dos olhos e três telas.
+pub struct JetCockpit {}
+
+pub fn JetCockpit.build() -> MeshBuilder {
+    let b: MeshBuilder = MeshBuilder.new()
+    CockpitParts.dashboard(mut b, 0.80, 0.09, 0.022)
+    CockpitParts.nose(mut b, 0.50, 0.34, 3.6, -0.78)
+    CockpitParts.bow(mut b, 0.82, 0.70, 0.02, 0.10, 0.02, METAL)
+    for side in 0..2 {
+        let k: f32 = if side == 0 { -1.0 } else { 1.0 }
+        CockpitParts.sill(mut b, k, 0.78, -0.27)
+        Parts.rod(mut b, Vec3.of(k * 0.158, -0.15, -0.60), Vec3.of(k * 0.150, 0.075, -0.66), 0.005, METAL)
+        Parts.block(mut b, Vec3.of(k * 0.52, -0.60, -0.30), -0.42, Vec3.of(0.13, 0.0, 0.26), Vec3.of(0.12, 0.0, 0.25), METAL)
+    }
+    Parts.rod(mut b, Vec3.of(-0.150, 0.075, -0.66), Vec3.of(0.150, 0.075, -0.66), 0.004, METAL)
+    b
+}
+
+test "a visao para a frente fica livre" {
+    let models: [f32; 2] = [0.0, 1.0]
+    for kind in models {
+        let b: MeshBuilder = if kind == 0.0 { ClassicCockpit.build() } else { JetCockpit.build() }
+        assert b.data.len() < 160000
+        for v in 0..b.data.len() / VERTEX_FLOATS {
+            let x: f32 = b.data[v * VERTEX_FLOATS]
+            let y: f32 = b.data[v * VERTEX_FLOATS + 1]
+            let z: f32 = b.data[v * VERTEX_FLOATS + 2]
+            if z < -0.3 { assert !(absf(x / z) < 0.2 && absf(y / z) < 0.1) }
+        }
+    }
+}

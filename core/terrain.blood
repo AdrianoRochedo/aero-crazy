@@ -1,0 +1,140 @@
+namespace canyon
+
+pub const CHUNK_LENGTH: f32 = 160.0
+pub const TERRAIN_COLS: u64 = 150
+pub const TERRAIN_ROWS: u64 = 72
+pub const VERTEX_FLOATS: u64 = 8
+
+/// Terreno de um cenário, esculpido em volta do rio.
+@derive(Copy)
+pub struct Terrain {
+    pub river: River
+    pub noise: Noise
+    pub sun: Vec3
+    pub relief: Relief
+}
+
+pub fn Terrain.create(seed: u32, setting: Setting) -> Terrain {
+    let relief: Relief = Relief.of_scenery(setting.scenery)
+    Terrain { relief: relief, river: River.create(seed, relief.width), noise: Noise { seed: seed }, sun: Sun.direction(setting.low_sun) }
+}
+
+pub fn Terrain.height(t: Terrain, x: f32, s: f32) -> f32 {
+    let shore: f32 = absf(x - t.river.center(s)) - t.river.half_width(s)
+    t.relief.form.height(Site { x: x, s: s, shore: shore, noise: t.noise })
+}
+
+pub fn Terrain.city(t: Terrain) -> City { City { river: t.river, noise: t.noise } }
+
+/// Altura do que se pode atingir em um ponto: chão ou prédio.
+pub fn Terrain.obstacle(t: Terrain, x: f32, s: f32) -> f32 {
+    let ground: f32 = t.height(x, s)
+    if t.relief.form != Landform.City { return ground }
+    let roof: f32 = t.city().roof(x, s)
+    if roof > ground { roof } else { ground }
+}
+
+pub fn Terrain.normal(t: Terrain, x: f32, s: f32) -> Vec3 {
+    let e: f32 = 0.9
+    let dx: f32 = t.height(x + e, s) - t.height(x - e, s)
+    let ds: f32 = t.height(x, s + e) - t.height(x, s - e)
+    Vec3.of(-dx, 2.0 * e, ds).normalized()
+}
+
+/// Sombra do sol: marcha pelo relevo em direção à luz. 1 = iluminado.
+pub fn Terrain.sunlight(t: Terrain, x: f32, y: f32, s: f32) -> f32 {
+    let lit: f32 = 1.0
+    let dist: f32 = 3.0
+    for i in 0..13 {
+        let gap: f32 = y + 0.6 + t.sun.y * dist - t.height(x + t.sun.x * dist, s - t.sun.z * dist)
+        let part: f32 = clampf(0.5 + 9.0 * gap / dist, 0.0, 1.0)
+        if part < lit { lit = part }
+        if lit <= 0.0 { return 0.0 }
+        dist *= 1.36
+    }
+    lit
+}
+
+/// Oclusão ambiente: compara o ponto com a média da vizinhança.
+pub fn Terrain.openness(t: Terrain, x: f32, y: f32, s: f32) -> f32 {
+    let r: f32 = 7.0
+    let around: f32 = (t.height(x + r, s) + t.height(x - r, s) + t.height(x, s + r) + t.height(x, s - r)) * 0.25
+    clampf(0.85 - (around - y) * 0.07, 0.25, 1.0)
+}
+
+/// Coluna 0..COLS -> x. Mais vértices perto do rio, menos no planalto.
+priv fn Terrain.column_x(t: Terrain, col: u64, s: f32) -> f32 {
+    let u: f32 = 2.0 * col.to_f32() / TERRAIN_COLS.to_f32() - 1.0
+    let even: f32 = t.relief.spread
+    t.river.center(s) + 300.0 * u * (even + (1.0 - even) * u * u)
+}
+
+/// Gera as linhas [from, to) de um trecho, para dividir o trabalho entre quadros.
+pub fn Terrain.build_rows(t: Terrain, chunk: i32, from: u64, to: u64, mut out: [f32]) {
+    let stride: u64 = (TERRAIN_COLS + 1) * VERTEX_FLOATS
+    for row in from..to {
+        let s: f32 = (chunk.to_f32() + row.to_f32() / TERRAIN_ROWS.to_f32()) * CHUNK_LENGTH
+        for col in 0..TERRAIN_COLS + 1 {
+            let x: f32 = t.column_x(col, s)
+            let y: f32 = t.height(x, s)
+            let n: Vec3 = t.normal(x, s)
+            let at: u64 = row * stride + col * VERTEX_FLOATS
+            out[at] = x
+            out[at + 1] = y
+            out[at + 2] = -s
+            out[at + 3] = n.x
+            out[at + 4] = n.y
+            out[at + 5] = n.z
+            out[at + 6] = t.sunlight(x, y, s)
+            out[at + 7] = t.openness(x, y, s)
+        }
+    }
+}
+
+/// Espalha árvores em áreas planas. Cada uma: x, y, z, escala, giro, luz.
+pub fn Terrain.scatter_trees(t: Terrain, chunk: i32, mut out: [f32]) -> u64 {
+    let count: u64 = 0
+    for i in 0..900 {
+        if (count + 1) * 6 > out.len() { return count }
+        let k: i32 = i.to_i32()
+        let s: f32 = (chunk.to_f32() + t.noise.hash(k, chunk * 3 + 1)) * CHUNK_LENGTH
+        let side: f32 = t.noise.hash(k, chunk * 3 + 2) * 2.0 - 1.0
+        let x: f32 = t.river.center(s) + side * 190.0
+        let y: f32 = t.height(x, s)
+        let shore: f32 = absf(x - t.river.center(s)) - t.river.half_width(s)
+        // Na cidade, as árvores ficam na avenida do cais.
+        let allowed: bool = t.relief.form != Landform.City || (shore > 3.0 && shore < 11.0) || shore > 175.0
+        if allowed && y > t.relief.tree_floor && y < t.relief.tree_ceiling && t.normal(x, s).y > 0.84 && t.noise.fbm(x * 0.03, s * 0.03 + 50.0, 2) > 1.0 - t.relief.tree_density {
+            let at: u64 = count * 6
+            let r: f32 = t.noise.hash(k + 7777, chunk * 3)
+            out[at] = x
+            out[at + 1] = y - 0.3
+            out[at + 2] = -s
+            out[at + 3] = 3.2 + 4.6 * r * r
+            out[at + 4] = r * 40.0
+            out[at + 5] = t.sunlight(x, y + 2.0, s)
+            count += 1
+        }
+    }
+    count
+}
+
+test "todo cenario tem canal livre para voar" {
+    for scenery in 0..4 {
+        let t: Terrain = Terrain.create(7, Setting.decode(scenery.to_u32()))
+        for i in 0..150 {
+            let s: f32 = i.to_f32() * 41.0
+            let c: f32 = t.river.center(s)
+            let safe: f32 = t.river.half_width(s)
+            assert t.height(c, s) < -1.0
+            assert t.obstacle(c + safe, s) < 6.0
+            assert t.obstacle(c - safe, s) < 6.0
+        }
+    }
+}
+
+test "os predios sao obstaculos" {
+    let t: Terrain = Terrain.create(7, Setting.decode(3))
+    let b: Building = t.city().building(5, 0, true)
+    assert t.obstacle(b.x, b.s) > 13.0
+}

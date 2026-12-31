@@ -1,0 +1,19 @@
+namespace canyon
+
+pub const MODE_WAR: f32 = 0.0
+pub const MODE_TOUR: f32 = 1.0
+
+/// O que vale em cada modo de jogo. Um modo novo é uma nova combinação.
+@derive(Copy)
+pub struct Rules {
+    pub enemies: bool
+    pub weapons: bool
+    pub fuel: bool
+    pub deadly: bool
+    pub scoring: bool
+}
+
+pub fn Rules.of_mode(mode: f32) -> Rules {
+    if mode == MODE_TOUR { Rules { enemies: false, weapons: false, fuel: false, deadly: false, scoring: false } }
+    else { Rules { enemies: true, weapons: true, fuel: true, deadly: true, scoring: true } }
+}

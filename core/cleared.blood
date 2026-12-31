@@ -1,0 +1,33 @@
+namespace canyon
+
+/// Lembra os encontros recentes que já foram destruídos ou coletados.
+@derive(Copy)
+pub struct Cleared {
+    pub slots: [f32; 24]
+    pub next: f32
+}
+
+pub fn Cleared.new() -> Cleared { Cleared { slots: [-1.0; 24], next: 0.0 } }
+
+pub fn Cleared.has(c: Cleared, slot: i32) -> bool {
+    let id: f32 = slot.to_f32()
+    for v in c.slots { if v == id { return true } }
+    false
+}
+
+pub fn Cleared.add(mut c: Cleared, slot: i32) {
+    c.slots[c.next.to_u64()] = slot.to_f32()
+    c.next = if c.next >= 23.0 { 0.0 } else { c.next + 1.0 }
+}
+
+pub fn Cleared.save(c: Cleared, mut k: Cursor, mut out: [f32]) {
+    k.put(mut out, c.next)
+    for v in c.slots { k.put(mut out, v) }
+}
+
+pub fn Cleared.load(mut k: Cursor, data: [f32]) -> Cleared {
+    let c: Cleared = Cleared.new()
+    c.next = k.take(data)
+    for i in 0..24 { c.slots[i] = k.take(data) }
+    c
+}

@@ -1,0 +1,602 @@
+namespace canyon
+
+pub const STATE_FLOATS: u64 = 200
+pub const SCENE_FLOATS: u64 = 424
+pub const SCENE_ITEMS: u64 = 16
+pub const SCENE_EVENTS: u64 = 256
+pub const SCENE_SHOTS: u64 = 304
+pub const SCENE_MISSILES: u64 = 384
+pub const SCENE_ARSENAL: u64 = 409
+pub const SLOTS_BEHIND: i32 = 1
+pub const SLOTS_AHEAD: i32 = 17
+
+/// Junta os componentes da partida e avança um quadro.
+@derive(Copy)
+pub struct World {
+    pub terrain: Terrain
+    pub aircraft: Aircraft
+    pub camera: ChaseCamera
+    pub session: Session
+    pub shots: ShotPool
+    pub cleared: Cleared
+    pub arsenal: Arsenal
+    pub events: EventLog
+}
+
+pub fn World.start(seed: u32, setting: Setting) -> World {
+    let terrain: Terrain = Terrain.create(seed, setting)
+    let aircraft: Aircraft = Aircraft.spawn(terrain.river, 0.0)
+    World {
+        terrain: terrain, aircraft: aircraft, camera: ChaseCamera.behind(aircraft)
+        session: Session.ready(), shots: ShotPool.new(), cleared: Cleared.new(), arsenal: Arsenal.full(), events: EventLog.new()
+    }
+}
+
+pub fn World.encounters(w: World) -> Encounters {
+    Encounters { river: w.terrain.river, noise: w.terrain.noise, origin: w.session.origin, clock: w.session.clock }
+}
+
+priv fn World.slot(w: World) -> i32 { (w.aircraft.s / SLOT_LENGTH).to_i32() }
+
+pub fn World.step(mut w: World, controls: Controls, dt: f32) {
+    let river: River = w.terrain.river
+    w.session.clock += dt
+    if controls.menu { w.session = Session { clock: w.session.clock, ..Session.ready() } }
+    if controls.start && (w.session.phase == PHASE_READY || (w.session.phase == PHASE_OVER && w.session.timer <= 0.0)) { w.begin(controls.tour) }
+    if w.session.flying() {
+        let before: Aircraft = w.aircraft
+        w.aircraft.update(controls, river.heading(before.s), dt)
+        w.stay_in_reach()
+        w.fly(controls, before, dt)
+    } else if w.session.phase == PHASE_READY {
+        w.aircraft.update(Controls.autopilot(w.aircraft, river), river.heading(w.aircraft.s), dt)
+    } else {
+        w.shots.advance(w.terrain, dt)
+        w.session.timer -= dt
+        if w.session.phase == PHASE_CRASHED && w.session.timer <= 0.0 { w.respawn() }
+    }
+    let a: Aircraft = w.aircraft
+    w.camera.update(a, dt)
+}
+
+/// Na borda do mapa o avião deixa de se afastar e segue em paralelo, sem ser puxado de volta.
+priv fn World.stay_in_reach(mut w: World) {
+    let river: River = w.terrain.river
+    let aside: f32 = w.aircraft.x - river.center(w.aircraft.s)
+    let far: f32 = absf(aside) - river.half_width(w.aircraft.s)
+    let free: f32 = 1.0 - smooth(w.terrain.relief.reach - 40.0, w.terrain.relief.reach, far)
+    if free >= 1.0 { return }
+    let course: f32 = river.heading(w.aircraft.s)
+    let widest: f32 = mixf(course, if aside > 0.0 { MAX_TURN } else { -MAX_TURN }, free)
+    if (aside > 0.0 && w.aircraft.yaw > widest) || (aside < 0.0 && w.aircraft.yaw < widest) { w.aircraft.yaw = widest }
+}
+
+priv fn World.begin(mut w: World, tour: bool) {
+    w.session = Session.begin(w.aircraft.s, w.session.clock, if tour { MODE_TOUR } else { MODE_WAR })
+    w.cleared = Cleared.new()
+    w.shots = ShotPool.new()
+    w.arsenal = Arsenal.full()
+    w.aircraft = Aircraft.spawn(w.terrain.river, w.aircraft.s)
+    w.events.add(EVENT_START, w.aircraft.position())
+}
+
+/// Volta ao centro do rio, no ponto da queda, com um escudo temporário.
+priv fn World.respawn(mut w: World) {
+    w.aircraft = Aircraft.spawn(w.terrain.river, w.aircraft.s)
+    w.camera = ChaseCamera.behind(w.aircraft)
+    w.session.phase = PHASE_FLYING
+    w.session.fuel = 1.0
+    w.session.shield = 3.0
+    w.arsenal = Arsenal { selected: w.arsenal.selected, ..Arsenal.full() }
+}
+
+priv fn World.fly(mut w: World, controls: Controls, before: Aircraft, dt: f32) {
+    w.session.shield = clampf(w.session.shield - dt, 0.0, 9.0)
+    let here: Vec3 = w.aircraft.position()
+    let rules: Rules = w.session.rules()
+    if controls.fire && rules.weapons {
+        let a: Aircraft = w.aircraft
+        if !controls.jet { if w.shots.fire(a, 0.0, 0.17) { w.events.add(EVENT_SHOT, here) } }
+        // Canhão na raiz da asa direita, com munição contada.
+        else if w.shots.ready() && w.arsenal.spend_rounds() {
+            w.shots.fire(a, 1.1, GUN_CADENCE)
+            w.events.add(EVENT_SHOT, here)
+        }
+    }
+    if rules.weapons { w.fight(controls, dt) }
+    w.shots.advance(w.terrain, dt)
+    if rules.scoring { w.award((w.aircraft.s - before.s) * 0.1) }
+    if rules.enemies { w.meet_encounters() }
+    w.pass_arch(before.s)
+    let dry: bool = rules.fuel && w.session.burn(w.aircraft.speed, dt)
+    if dry { w.crash() }
+    else if w.protected() { if w.blocked(w.aircraft.x, w.aircraft.s) { w.slide(before, dt) } }
+    else if w.scrapes_ground() { w.crash() }
+}
+
+priv fn World.award(mut w: World, points: f32) {
+    if w.session.award(points) { w.events.add(EVENT_EXTRA_LIFE, w.aircraft.position()) }
+}
+
+priv fn World.meet_encounters(mut w: World) {
+    let all: Encounters = w.encounters()
+    let slot: i32 = w.slot()
+    for i in 0..8 {
+        let id: i32 = slot - 1 + i.to_i32()
+        let it: Encounter = all.at(id)
+        if it.kind != EncounterKind.Empty && !w.cleared.has(id) {
+            if it.kind == EncounterKind.FuelRing { w.collect(it, id) } else { w.face(it, id) }
+        }
+        for side in 0..2 {
+            let ring: Encounter = w.side_ring(id, side == 1)
+            if ring.kind == EncounterKind.FuelRing && !w.cleared.has(side_id(id, side == 1)) { w.collect(ring, side_id(id, side == 1)) }
+        }
+    }
+}
+
+/// Onde há caminhos fora da rota, cada lado tem seus próprios anéis de combustível, sempre em espaço livre.
+priv fn World.side_ring(w: World, slot: i32, right: bool) -> Encounter {
+    let s: f32 = slot.to_f32() * SLOT_LENGTH
+    let river: River = w.terrain.river
+    if w.terrain.relief.form != Landform.Islands || slot % 5 != 0 || slot <= 0 { return Encounter.none(s) }
+    let first: f32 = w.terrain.noise.hash(slot, if right { 921 } else { 922 }) * 100.0
+    for i in 0..6 {
+        let out: f32 = first + i.to_f32() * 21.0
+        if out > 100.0 { out -= 126.0 }
+        let aside: f32 = river.half_width(s) + 26.0 + (if out < 0.0 { out + 26.0 } else { out })
+        let x: f32 = river.center(s) + (if right { aside } else { -aside })
+        if !w.blocked(x, s) && !w.blocked(x, s - 20.0) && !w.blocked(x, s + 14.0) {
+            return Encounter { kind: .FuelRing, x: x, y: CRUISE_ALTITUDE, s: s, spin: -river.heading(s), reach_x: 6.8, reach_s: 0.5 }
+        }
+    }
+    Encounter.none(s)
+}
+
+/// Número que identifica um anel lateral entre os encontros já coletados.
+priv fn side_id(slot: i32, right: bool) -> i32 { slot + (if right { 1000000 } else { 2000000 }) }
+
+priv fn World.collect(mut w: World, it: Encounter, id: i32) {
+    if !it.touches(w.aircraft.x, w.aircraft.s, 0.0, 2.0) { return }
+    w.cleared.add(id)
+    w.session.refuel()
+    w.arsenal.resupply()
+    w.events.add(EVENT_REFUEL, it.position())
+    w.award(50.0)
+}
+
+priv fn World.face(mut w: World, it: Encounter, id: i32) {
+    let at: Vec3 = Vec3.of(it.x, CRUISE_ALTITUDE, -it.s)
+    if w.shots.hits(it) {
+        if it.kind == EncounterKind.Spire { w.events.add(EVENT_SPARK, at.add(Vec3.of(0.0, 0.0, 4.0))) }
+        else {
+            w.cleared.add(id)
+            let drone: bool = it.kind == EncounterKind.Drone
+            w.events.add(if drone { EVENT_DRONE_DOWN } else { EVENT_DREDGER_DOWN }, at)
+            w.award(if drone { 150.0 } else { 100.0 })
+            return
+        }
+    }
+    if it.touches(w.aircraft.x, w.aircraft.s, 2.8, 4.0) {
+        if w.protected() { return }
+        if it.kind != EncounterKind.Spire { w.cleared.add(id) }
+        w.crash()
+    }
+}
+
+/// Mira, portas e mísseis do F-22.
+priv fn World.fight(mut w: World, controls: Controls, dt: f32) {
+    let a: Aircraft = w.aircraft
+    let all: Encounters = w.encounters()
+    let cleared: Cleared = w.cleared
+    let terrain: Terrain = w.terrain
+    if controls.jet {
+        if controls.swap { w.arsenal.swap() }
+        if w.arsenal.track(a, all, cleared, terrain, dt) { w.events.add(EVENT_LOCK, a.position()) }
+        // Apertar de novo enquanto a baia abre não é um erro.
+        if controls.launch && w.arsenal.pending == MISSILE_NONE { w.events.add(if w.arsenal.request() { EVENT_BAY } else { EVENT_NO_LOCK }, a.position()) }
+    }
+    if w.arsenal.operate(a, controls.fire && controls.jet, dt) { w.events.add(EVENT_MISSILE, a.position()) }
+    for i in 0..MAX_MISSILES {
+        let m: Missile = w.arsenal.missiles[i]
+        if m.kind != MISSILE_NONE {
+            let result: u32 = w.arsenal.guide(i, all, w.cleared, terrain, dt)
+            if result == 1 {
+                w.cleared.add(m.target.to_i32())
+                w.events.add(EVENT_DRONE_DOWN, all.at(m.target.to_i32()).position())
+                w.award(150.0)
+            }
+            if result == 2 { w.events.add(EVENT_MISSILE_LOST, m.position()) }
+        }
+    }
+}
+
+/// Cada arco de pedra marca um novo trecho.
+priv fn World.pass_arch(mut w: World, before: f32) {
+    let arch: f32 = std.f32.floor(w.aircraft.s / ARCH_EVERY)
+    if arch <= std.f32.floor(before / ARCH_EVERY) { return }
+    let side: f32 = absf(w.aircraft.x - w.terrain.river.center(w.aircraft.s)) - w.terrain.river.half_width(w.aircraft.s)
+    if side > 6.0 && side < 32.0 && !w.protected() { w.crash() }
+    if !w.session.flying() { return }
+    w.session.stage += 1.0
+    w.arsenal.rearm()
+    w.events.add(EVENT_ARCH, w.aircraft.position())
+    if w.session.rules().scoring { w.award(500.0) }
+}
+
+/// Compara o relevo com o nariz e as pontas das asas.
+priv fn World.scrapes_ground(w: World) -> bool {
+    let a: Aircraft = w.aircraft
+    let floor: f32 = a.y - 1.0
+    let cy: f32 = std.f32.cos(a.yaw)
+    let sy: f32 = std.f32.sin(a.yaw)
+    let wing: f32 = 4.6 * std.f32.cos(a.roll)
+    let drop: f32 = 4.6 * std.f32.sin(a.roll)
+    w.terrain.obstacle(a.x + sy * 6.0, a.s + cy * 6.0) > floor
+        || w.terrain.obstacle(a.x + cy * wing, a.s - sy * wing) > floor - drop
+        || w.terrain.obstacle(a.x - cy * wing, a.s + sy * wing) > floor + drop
+}
+
+/// Com escudo ou em passeio, nada derruba o avião.
+priv fn World.protected(w: World) -> bool { w.session.shield > 0.0 || !w.session.rules().deadly }
+
+/// Há pedra ou prédio no espaço que o avião ocupa, seja qual for a inclinação?
+priv fn World.blocked(w: World, x: f32, s: f32) -> bool {
+    let floor: f32 = CRUISE_ALTITUDE - 1.5
+    w.terrain.obstacle(x, s + 7.0) > floor || w.terrain.obstacle(x, s) > floor
+        || w.terrain.obstacle(x + 5.5, s) > floor || w.terrain.obstacle(x - 5.5, s) > floor
+}
+
+/// Protegido, o avião contorna a pedra pelo lado livre mais próximo.
+priv fn World.slide(mut w: World, before: Aircraft, dt: f32) {
+    let hit: Aircraft = w.aircraft
+    let side: f32 = w.open_side(before)
+    let x: f32 = before.x + side * 34.0 * dt
+    // Se nem de lado há espaço, cruza a ponta de pedra para não ficar preso.
+    let s: f32 = if w.blocked(x, hit.s) { before.s } else { hit.s }
+    w.aircraft = Aircraft { x: x, s: s, yaw: approach(hit.yaw, side * 0.6, 5.0, dt), ..hit }
+}
+
+/// Lado (-1 ou 1) por onde há passagem à frente mais perto do avião.
+priv fn World.open_side(w: World, a: Aircraft) -> f32 {
+    let left: bool = true
+    let right: bool = true
+    for i in 1..60 {
+        let d: f32 = i.to_f32() * 3.0
+        right = right && w.terrain.obstacle(a.x + d, a.s) < a.y
+        left = left && w.terrain.obstacle(a.x - d, a.s) < a.y
+        if right && w.lane_is_clear(a.x + d, a.s) { return 1.0 }
+        if left && w.lane_is_clear(a.x - d, a.s) { return -1.0 }
+    }
+    if a.x > w.terrain.river.center(a.s) { -1.0 } else { 1.0 }
+}
+
+priv fn World.lane_is_clear(w: World, x: f32, s: f32) -> bool {
+    for i in 0..6 {
+        for k in 0..3 { if w.terrain.obstacle(x + (k.to_f32() - 1.0) * 5.0, s + i.to_f32() * 6.0) > CRUISE_ALTITUDE - 2.0 { return false } }
+    }
+    true
+}
+
+priv fn World.crash(mut w: World) {
+    if !w.session.flying() { return }
+    w.events.add(EVENT_CRASH, w.aircraft.position())
+    if w.session.crash() { w.events.add(EVENT_GAME_OVER, w.aircraft.position()) }
+}
+
+/// Dados do quadro para desenhar: placar, encontros, eventos e projéteis.
+pub fn World.write_scene(w: World, mut out: [f32]) {
+    let g: Session = w.session
+    let gone: bool = g.phase == PHASE_CRASHED || g.phase == PHASE_OVER
+    let blink: bool = g.shield > 0.0 && g.rules().deadly && (g.clock * 9.0).to_i32() % 2 == 0 && g.flying()
+    out[3] = g.phase
+    out[4] = g.score
+    out[5] = g.lives
+    out[6] = g.fuel
+    out[7] = if g.phase == PHASE_READY { 0.0 } else { w.aircraft.s - g.origin }
+    out[8] = g.stage
+    out[9] = if gone || blink { 0.0 } else { 1.0 }
+    out[10] = g.timer
+    out[11] = g.mode
+    let all: Encounters = w.encounters()
+    let slot: i32 = w.slot()
+    let count: u64 = 0
+    if g.phase != PHASE_READY && g.rules().enemies {
+        for i in 0..(SLOTS_BEHIND + SLOTS_AHEAD).to_u64() {
+            let id: i32 = slot - SLOTS_BEHIND + i.to_i32()
+            let it: Encounter = all.at(id)
+            if it.kind != EncounterKind.Empty && !w.cleared.has(id) {
+                put_item(mut out, count, it.kind.code(), it.position(), it.spin, 1.0)
+                count += 1
+            }
+            for side in 0..2 {
+                let ring: Encounter = w.side_ring(id, side == 1)
+                if ring.kind == EncounterKind.FuelRing && !w.cleared.has(side_id(id, side == 1)) {
+                    put_item(mut out, count, ring.kind.code(), ring.position(), ring.spin, 1.0)
+                    count += 1
+                }
+            }
+        }
+    }
+    let first: f32 = std.f32.floor(w.aircraft.s / ARCH_EVERY)
+    for k in 0..2 {
+        let s: f32 = (first + k.to_f32()) * ARCH_EVERY
+        if s > 100.0 && s - w.aircraft.s < 1250.0 {
+            let river: River = w.terrain.river
+            put_item(mut out, count, 5.0, Vec3.of(river.center(s), 0.0, -s), -river.heading(s), river.half_width(s) + 15.0)
+            count += 1
+        }
+    }
+    out[0] = count.to_f32()
+    let flying: u64 = 0
+    for shot in w.shots.shots {
+        if shot.life > 0.0 {
+            let at: u64 = SCENE_SHOTS + flying * 4
+            out[at] = shot.x
+            out[at + 1] = shot.y
+            out[at + 2] = -shot.s
+            out[at + 3] = -shot.yaw
+            flying += 1
+        }
+    }
+    out[1] = flying.to_f32()
+    out[2] = w.events.count.to_f32()
+    for i in 0..48 { out[SCENE_EVENTS + i] = w.events.data[i] }
+    w.write_arsenal(mut out)
+}
+
+/// Mísseis em voo e estado das armas, para o painel, as portas e a mira.
+priv fn World.write_arsenal(w: World, mut out: [f32]) {
+    let g: Arsenal = w.arsenal
+    let flying: u64 = 0
+    for m in g.missiles {
+        if m.kind != MISSILE_NONE {
+            let at: u64 = SCENE_MISSILES + 1 + flying * 6
+            out[at] = m.x
+            out[at + 1] = m.y
+            out[at + 2] = -m.s
+            out[at + 3] = -m.yaw
+            out[at + 4] = std.f32.atan2(m.climb, m.speed)
+            out[at + 5] = m.kind + (if m.burning() { 10.0 } else { 0.0 })
+            flying += 1
+        }
+    }
+    out[SCENE_MISSILES] = flying.to_f32()
+    let own: [f32; 12] = [g.radar, g.heat, g.rounds, g.selected, g.main_door, g.left_door, g.right_door, if g.target >= 0.0 { clampf(g.lock, 0.0, 1.0) } else { -1.0 }, 0.0, 0.0, 0.0, g.gun_door]
+    if g.target >= 0.0 {
+        let p: Vec3 = w.encounters().at(g.target.to_i32()).position()
+        own[8] = p.x
+        own[9] = p.y
+        own[10] = p.z
+    }
+    for i in 0..12 { out[SCENE_ARSENAL + i] = own[i] }
+}
+
+priv fn put_item(mut out: [f32], index: u64, kind: f32, p: Vec3, spin: f32, width: f32) {
+    let at: u64 = SCENE_ITEMS + index * 6
+    out[at] = kind
+    out[at + 1] = p.x
+    out[at + 2] = p.y
+    out[at + 3] = p.z
+    out[at + 4] = spin
+    out[at + 5] = width
+}
+
+/// O navegador guarda o estado entre quadros: Blood não tem variáveis globais.
+pub fn World.save(w: World, mut out: [f32]) {
+    let c: Cursor = Cursor.start()
+    let a: Aircraft = w.aircraft
+    let flight: [f32; 11] = [a.x, a.y, a.s, a.yaw, a.roll, a.pitch, a.speed, a.prop, w.camera.x, w.camera.yaw, w.camera.pull]
+    for v in flight { c.put(mut out, v) }
+    w.session.save(mut c, mut out)
+    w.shots.save(mut c, mut out)
+    w.cleared.save(mut c, mut out)
+    w.arsenal.save(mut c, mut out)
+}
+
+pub fn World.load(seed: u32, setting: Setting, data: [f32]) -> World {
+    let c: Cursor = Cursor.start()
+    let v: [f32; 11] = [0.0; 11]
+    for i in 0..11 { v[i] = c.take(data) }
+    let session: Session = Session.load(mut c, data)
+    let shots: ShotPool = ShotPool.load(mut c, data)
+    let cleared: Cleared = Cleared.load(mut c, data)
+    let arsenal: Arsenal = Arsenal.load(mut c, data)
+    World {
+        terrain: Terrain.create(seed, setting)
+        aircraft: Aircraft { x: v[0], y: v[1], s: v[2], yaw: v[3], roll: v[4], pitch: v[5], speed: v[6], prop: v[7] }
+        camera: ChaseCamera { x: v[8], yaw: v[9], pull: v[10] }
+        session: session, shots: shots, cleared: cleared, arsenal: arsenal, events: EventLog.new()
+    }
+}
+
+test "o estado sobrevive a gravar e ler" {
+    let w: World = World.start(7, Setting.decode(0))
+    for i in 0..90 { w.step(Controls { throttle: 1.0, fire: true, start: true, ..Controls.idle() }, 0.016) }
+    let data: Vec<f32> = Vec.filled(STATE_FLOATS, 0.0)
+    w.save(mut data)
+    let r: World = World.load(7, Setting.decode(0), data)
+    assert r.aircraft.s == w.aircraft.s
+    assert r.session.fuel == w.session.fuel
+    assert r.shots.shots[2].s == w.shots.shots[2].s
+    assert r.cleared.slots[23] == w.cleared.slots[23]
+}
+
+test "virar sem parar derruba o aviao" {
+    let w: World = World.start(7, Setting.decode(0))
+    w.step(Controls { start: true, ..Controls.idle() }, 0.016)
+    for i in 0..600 { w.step(Controls { steer: 1.0, ..Controls.idle() }, 0.016) }
+    assert w.session.lives < START_LIVES
+}
+
+test "o piloto automatico segue o rio sem bater nas margens" {
+    for scenery in 0..4 {
+        let w: World = World.start(7, Setting.decode(scenery.to_u32()))
+        for i in 0..3000 {
+            w.step(Controls.idle(), 0.016)
+            assert !w.scrapes_ground()
+        }
+    }
+}
+
+test "no passeio nada derruba o aviao" {
+    let w: World = World.start(7, Setting.decode(0))
+    w.step(Controls { start: true, tour: true, ..Controls.idle() }, 0.016)
+    for i in 0..3000 {
+        w.step(Controls { steer: if i % 900 < 450 { 1.0 } else { -1.0 }, throttle: 1.0, ..Controls.idle() }, 0.016)
+        assert w.session.flying()
+        assert w.terrain.obstacle(w.aircraft.x, w.aircraft.s) < w.aircraft.y
+    }
+    assert w.session.fuel == 1.0
+    assert w.session.lives == START_LIVES
+}
+
+/// Piloto de teste: escolhe, entre virar ou seguir reto, o que sobrevive mais e chega mais perto da rota pedida.
+priv fn World.pilot(w: World, aside: f32) -> Controls {
+    let best: f32 = 0.0
+    let chosen: f32 = 0.0
+    let river: River = w.terrain.river
+    for option in 0..3 {
+        let steer: f32 = option.to_f32() - 1.0
+        for hold in 1..7 {
+            let trial: World = w
+            let time: f32 = 0.0
+            for i in 0..62 {
+                let c: Controls = Controls { steer: if i < hold * 4 { steer } else { 0.0 }, ..Controls.idle() }
+                trial.aircraft.update(c, river.heading(trial.aircraft.s), 0.08)
+                trial.stay_in_reach()
+                if trial.scrapes_ground() { break }
+                time += 0.08
+            }
+            let score: f32 = 1000.0 + time * 300.0 - absf(trial.aircraft.x - river.center(trial.aircraft.s) - aside)
+            if score > best { best = score; chosen = steer }
+        }
+    }
+    Controls { steer: chosen, ..Controls.idle() }
+}
+
+test "sem comando nada arrasta o aviao para os lados" {
+    let w: World = World.start(7, Setting.decode(1))
+    w.session = Session.begin(0.0, 0.0, MODE_TOUR)
+    for i in 0..9 {
+        w.aircraft = Aircraft.spawn(w.terrain.river, i.to_f32() * 300.0)
+        w.aircraft.x += 190.0 * (if i % 2 == 0 { 1.0 } else { -1.0 })
+        let course: f32 = w.aircraft.yaw
+        if w.scrapes_ground() { continue }
+        let x: f32 = w.aircraft.x
+        w.stay_in_reach()
+        assert w.aircraft.x == x
+        assert absf(w.aircraft.yaw - course) < 0.001
+    }
+}
+
+test "os desvios do arquipelago podem ser percorridos nos dois lados" {
+    for lane in 0..2 {
+        let w: World = World.start(7, Setting.decode(1))
+        w.step(Controls { start: true, ..Controls.idle() }, 0.016)
+        let crashes: i32 = 0
+        let outside: i32 = 0
+        for i in 0..3000 {
+            w.session.fuel = 1.0
+            w.session.shield = 0.0
+            let c: Controls = w.pilot(if lane == 0 { -150.0 } else { 150.0 })
+            let s: f32 = w.aircraft.s
+            w.aircraft.update(c, w.terrain.river.heading(s), 0.033)
+            w.stay_in_reach()
+            if w.scrapes_ground() { crashes += 1; w.aircraft = Aircraft.spawn(w.terrain.river, s + 30.0) }
+            if absf(w.aircraft.x - w.terrain.river.center(w.aircraft.s)) > 70.0 { outside += 1 }
+        }
+        assert outside > 1500
+        assert crashes < 2
+    }
+}
+
+test "no passeio o aviao contorna as ilhas sem atravessar" {
+    let w: World = World.start(7, Setting.decode(1))
+    w.step(Controls { start: true, tour: true, ..Controls.idle() }, 0.016)
+    let stopped: i32 = 0
+    let inside: i32 = 0
+    for i in 0..6000 {
+        let before: Aircraft = w.aircraft
+        w.step(Controls { steer: if i % 700 < 120 { 1.0 } else if i % 700 < 350 { 0.0 } else if i % 700 < 470 { -1.0 } else { 0.0 }, ..Controls.idle() }, 0.016)
+        if w.blocked(w.aircraft.x, w.aircraft.s) { inside += 1 }
+        assert absf(w.aircraft.x - before.x) < 1.6
+        if w.aircraft.s <= before.s { stopped += 1 } else { stopped = 0 }
+        assert stopped < 240
+    }
+    assert inside < 60
+}
+
+test "o limite do mapa fica em mar aberto e nao puxa o aviao" {
+    for side in 0..2 {
+        let w: World = World.start(7, Setting.decode(1))
+        let steer: f32 = if side == 0 { -1.0 } else { 1.0 }
+        for i in 0..2500 {
+            let s: f32 = w.aircraft.s
+            let river: River = w.terrain.river
+            w.aircraft.x = river.center(s) + steer * (river.half_width(s) + 160.0)
+            assert !w.blocked(w.aircraft.x, s)
+            w.aircraft.s += 4.0
+        }
+    }
+}
+
+test "ha combustivel nos dois lados do arquipelago" {
+    let w: World = World.start(7, Setting.decode(1))
+    for side in 0..2 {
+        let last: f32 = 0.0
+        for slot in 1..400 {
+            let ring: Encounter = w.side_ring(slot.to_i32(), side == 1)
+            if ring.kind == EncounterKind.FuelRing {
+                assert ring.s - last < 1100.0
+                assert !w.blocked(ring.x, ring.s)
+                last = ring.s
+            }
+        }
+        assert last > 18000.0
+    }
+}
+
+/// Voa com o F-22 pelo centro do rio lançando sempre o míssil pedido.
+priv fn World.hunt(mut w: World, heat: bool, seconds: f32) -> [i32; 3] {
+    let count: [i32; 3] = [0; 3]
+    w.step(Controls { start: true, jet: true, ..Controls.idle() }, 0.016)
+    if heat { w.arsenal.swap() }
+    for i in 0..(seconds / 0.016).to_u64() {
+        w.session.shield = 1.0
+        w.session.fuel = 1.0
+        w.arsenal.rearm()
+        w.events = EventLog.new()
+        let c: Controls = Controls.autopilot(w.aircraft, w.terrain.river)
+        w.step(Controls { jet: true, launch: w.arsenal.locked(), ..c }, 0.016)
+        for k in 0..w.events.count {
+            let kind: f32 = w.events.data[k * 4]
+            if kind == EVENT_MISSILE { count[0] += 1 }
+            if kind == EVENT_DRONE_DOWN { count[1] += 1 }
+            if kind == EVENT_MISSILE_LOST { count[2] += 1 }
+        }
+    }
+    count
+}
+
+test "os dois misseis derrubam a grande maioria dos alvos em todos os cenarios" {
+    for scenery in 0..4 {
+        for type in 0..2 {
+            let w: World = World.start(7, Setting.decode(scenery.to_u32()))
+            let n: [i32; 3] = w.hunt(type == 1, 60.0)
+            assert n[0] >= 6
+            assert n[1] * 10 >= n[0] * 8
+        }
+    }
+}
+
+test "o F-22 gasta a carga e o arco a repoe" {
+    let w: World = World.start(7, Setting.decode(0))
+    w.step(Controls { start: true, jet: true, ..Controls.idle() }, 0.016)
+    for i in 0..400 { w.session.shield = 1.0; w.step(Controls { jet: true, fire: true, ..Controls.autopilot(w.aircraft, w.terrain.river) }, 0.016) }
+    assert w.arsenal.rounds < GUN_LOAD
+    w.arsenal.radar = 0.0
+    w.aircraft.s = ARCH_EVERY - 0.5
+    w.aircraft.x = w.terrain.river.center(w.aircraft.s)
+    w.step(Controls { jet: true, ..Controls.idle() }, 0.016)
+    assert w.arsenal.radar == RADAR_LOAD
+}

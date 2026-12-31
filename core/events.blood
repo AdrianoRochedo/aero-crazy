@@ -1,0 +1,37 @@
+namespace canyon
+
+pub const EVENT_SHOT: f32 = 1.0
+pub const EVENT_DRONE_DOWN: f32 = 2.0
+pub const EVENT_DREDGER_DOWN: f32 = 3.0
+pub const EVENT_REFUEL: f32 = 4.0
+pub const EVENT_CRASH: f32 = 5.0
+pub const EVENT_ARCH: f32 = 6.0
+pub const EVENT_SPARK: f32 = 7.0
+pub const EVENT_GAME_OVER: f32 = 8.0
+pub const EVENT_EXTRA_LIFE: f32 = 9.0
+pub const EVENT_START: f32 = 10.0
+pub const EVENT_MISSILE: f32 = 11.0
+pub const EVENT_LOCK: f32 = 12.0
+pub const EVENT_BAY: f32 = 13.0
+pub const EVENT_NO_LOCK: f32 = 14.0
+pub const EVENT_MISSILE_LOST: f32 = 15.0
+pub const MAX_EVENTS: u64 = 12
+
+/// O que aconteceu no quadro, para o navegador tocar sons e efeitos.
+@derive(Copy)
+pub struct EventLog {
+    pub count: u64
+    pub data: [f32; 48]
+}
+
+pub fn EventLog.new() -> EventLog { EventLog { count: 0, data: [0.0; 48] } }
+
+pub fn EventLog.add(mut e: EventLog, kind: f32, at: Vec3) {
+    if e.count >= MAX_EVENTS { return }
+    let i: u64 = e.count * 4
+    e.data[i] = kind
+    e.data[i + 1] = at.x
+    e.data[i + 2] = at.y
+    e.data[i + 3] = at.z
+    e.count += 1
+}

@@ -1,0 +1,52 @@
+namespace canyon
+
+/// Agulha de rocha no meio do rio. Material 1 = recebe sol pleno.
+pub struct SpireModel {}
+
+pub fn SpireModel.build() -> MeshBuilder {
+    let b: MeshBuilder = MeshBuilder.new()
+    let n: Noise = Noise { seed: 31 }
+    let rings: Vec<Ring> = []
+    for i in 0..25 {
+        let t: f32 = i.to_f32() / 24.0
+        let y: f32 = 34.0 * t
+        let points: Vec<Vec3> = []
+        for k in 0..26 {
+            let a: f32 = 6.2831853 * k.to_f32() / 26.0
+            let c: f32 = std.f32.cos(a)
+            let d: f32 = std.f32.sin(a)
+            let shape: f32 = 6.4 * (1.0 - t * 0.62) * (1.0 - smooth(0.82, 1.02, t))
+            let r: f32 = shape * (0.66 + 0.72 * n.fbm(c * 1.5 + y * 0.07 + 20.0, d * 1.5 + y * 0.16 + 20.0, 3)) + 0.02
+            points.push(Vec3.of(r * c + 1.6 * std.f32.sin(y * 0.13), y, r * d))
+        }
+        rings.push(Ring { points: points })
+    }
+    b.loft(rings, 1.0)
+    b
+}
+
+/// Arco natural de pedra. O vão vai de -1 a 1 em x e é esticado pela largura do rio.
+pub struct ArchModel {}
+
+pub fn ArchModel.build() -> MeshBuilder {
+    let b: MeshBuilder = MeshBuilder.new()
+    let n: Noise = Noise { seed: 57 }
+    let rings: Vec<Ring> = []
+    for i in 0..49 {
+        let t: f32 = i.to_f32() / 48.0
+        let a: f32 = 3.1415927 * (1.0 - t)
+        let up: Vec3 = Vec3.of(std.f32.cos(a), std.f32.sin(a), 0.0)
+        let thick: f32 = 7.5 + 5.5 * absf(std.f32.cos(a))
+        let points: Vec<Vec3> = []
+        for k in 0..22 {
+            let q: f32 = 6.2831853 * k.to_f32() / 22.0
+            let rough: f32 = 0.62 + 0.76 * n.fbm(t * 14.0 + std.f32.cos(q) + 9.0, std.f32.sin(q) * 1.3 + t * 5.0 + 9.0, 4)
+            let r: f32 = thick * rough
+            let out: f32 = r * std.f32.cos(q)
+            points.push(Vec3.of(up.x + up.x * out / 46.0, 44.0 * up.y + up.y * out - 6.0 * (1.0 - up.y), r * 1.15 * std.f32.sin(q)))
+        }
+        rings.push(Ring { points: points })
+    }
+    b.loft(rings, 1.0)
+    b
+}

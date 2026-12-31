@@ -1,0 +1,47 @@
+namespace canyon
+
+/// Matriz 4x4 em ordem de colunas, no formato que o WebGL espera.
+@derive(Copy)
+pub struct Mat4 {
+    pub m: [f32; 16]
+}
+
+pub fn Mat4.from_axes(x: Vec3, y: Vec3, z: Vec3, p: Vec3) -> Mat4 {
+    Mat4 { m: [x.x, x.y, x.z, 0.0, y.x, y.y, y.z, 0.0, z.x, z.y, z.z, 0.0, p.x, p.y, p.z, 1.0] }
+}
+
+pub fn Mat4.perspective(tan_half: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
+    let a: f32 = (far + near) / (near - far)
+    let b: f32 = 2.0 * far * near / (near - far)
+    Mat4 { m: [1.0 / (tan_half * aspect), 0.0, 0.0, 0.0, 0.0, 1.0 / tan_half, 0.0, 0.0, 0.0, 0.0, a, -1.0, 0.0, 0.0, b, 0.0] }
+}
+
+pub fn Mat4.view(eye: Vec3, right: Vec3, up: Vec3, fwd: Vec3) -> Mat4 {
+    Mat4 { m: [
+        right.x, up.x, -fwd.x, 0.0,
+        right.y, up.y, -fwd.y, 0.0,
+        right.z, up.z, -fwd.z, 0.0,
+        -right.dot(eye), -up.dot(eye), fwd.dot(eye), 1.0
+    ] }
+}
+
+/// Espelha a cena no plano da água (y = 0), para o reflexo.
+pub fn Mat4.mirror_y() -> Mat4 {
+    Mat4 { m: [1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0] }
+}
+
+pub fn Mat4.mul(a: Mat4, b: Mat4) -> Mat4 {
+    let out: Mat4 = Mat4.mirror_y()
+    for c in 0..4 {
+        for r in 0..4 {
+            let sum: f32 = 0.0
+            for k in 0..4 { sum += a.m[k * 4 + r] * b.m[c * 4 + k] }
+            out.m[c * 4 + r] = sum
+        }
+    }
+    out
+}
+
+pub fn Mat4.write(a: Mat4, mut out: [f32], at: u64) {
+    for i in 0..16 { out[at + i] = a.m[i] }
+}

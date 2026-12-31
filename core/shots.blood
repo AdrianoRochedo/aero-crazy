@@ -1,0 +1,90 @@
+namespace canyon
+
+pub const MAX_SHOTS: u64 = 20
+pub const SHOT_SPEED: f32 = 250.0
+
+@derive(Copy)
+pub struct Shot {
+    pub x: f32
+    pub y: f32
+    pub s: f32
+    pub yaw: f32
+    pub life: f32
+}
+
+/// Projéteis em voo e cadência de tiro.
+@derive(Copy)
+pub struct ShotPool {
+    pub shots: [Shot; 20]
+    pub cooldown: f32
+}
+
+pub fn ShotPool.new() -> ShotPool {
+    ShotPool { shots: [Shot { x: 0.0, y: 0.0, s: 0.0, yaw: 0.0, life: 0.0 }; 20], cooldown: 0.0 }
+}
+
+pub fn ShotPool.ready(p: ShotPool) -> bool { p.cooldown <= 0.0 }
+
+/// Dispara se a cadência permitir. `side` é a posição do cano. Devolve se houve disparo.
+pub fn ShotPool.fire(mut p: ShotPool, a: Aircraft, side: f32, cadence: f32) -> bool {
+    if p.cooldown > 0.0 { return false }
+    for i in 0..MAX_SHOTS {
+        if p.shots[i].life <= 0.0 {
+            p.shots[i] = Shot { x: a.x + std.f32.sin(a.yaw) * 8.0 + std.f32.cos(a.yaw) * side, y: a.y, s: a.s + std.f32.cos(a.yaw) * 8.0 - std.f32.sin(a.yaw) * side, yaw: a.yaw, life: 1.05 }
+            p.cooldown = cadence
+            return true
+        }
+    }
+    false
+}
+
+pub fn ShotPool.advance(mut p: ShotPool, terrain: Terrain, dt: f32) {
+    p.cooldown = p.cooldown - dt
+    for i in 0..MAX_SHOTS {
+        let shot: Shot = p.shots[i]
+        if shot.life > 0.0 {
+            shot.x += std.f32.sin(shot.yaw) * SHOT_SPEED * dt
+            shot.s += std.f32.cos(shot.yaw) * SHOT_SPEED * dt
+            shot.life -= dt
+            if terrain.obstacle(shot.x, shot.s) > shot.y { shot.life = 0.0 }
+            p.shots[i] = shot
+        }
+    }
+}
+
+/// Consome o primeiro projétil que toca o alvo.
+pub fn ShotPool.hits(mut p: ShotPool, e: Encounter) -> bool {
+    for i in 0..MAX_SHOTS {
+        let shot: Shot = p.shots[i]
+        if shot.life > 0.0 && e.touches(shot.x, shot.s, 1.3, 3.2) {
+            p.shots[i].life = 0.0
+            return true
+        }
+    }
+    false
+}
+
+pub fn ShotPool.save(p: ShotPool, mut c: Cursor, mut out: [f32]) {
+    c.put(mut out, p.cooldown)
+    for shot in p.shots {
+        c.put(mut out, shot.x)
+        c.put(mut out, shot.y)
+        c.put(mut out, shot.s)
+        c.put(mut out, shot.yaw)
+        c.put(mut out, shot.life)
+    }
+}
+
+pub fn ShotPool.load(mut c: Cursor, data: [f32]) -> ShotPool {
+    let p: ShotPool = ShotPool.new()
+    p.cooldown = c.take(data)
+    for i in 0..MAX_SHOTS {
+        let x: f32 = c.take(data)
+        let y: f32 = c.take(data)
+        let s: f32 = c.take(data)
+        let yaw: f32 = c.take(data)
+        let life: f32 = c.take(data)
+        p.shots[i] = Shot { x: x, y: y, s: s, yaw: yaw, life: life }
+    }
+    p
+}

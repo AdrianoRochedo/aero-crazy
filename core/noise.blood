@@ -1,0 +1,48 @@
+namespace canyon
+
+/// Ruído procedural com semente: a mesma semente gera sempre o mesmo mundo.
+@derive(Copy)
+pub struct Noise {
+    pub seed: u32
+}
+
+@overflow(wrap)
+pub fn Noise.hash(n: Noise, ix: i32, iy: i32) -> f32 {
+    let h: u32 = ix.to_u32() * 374761393 + iy.to_u32() * 668265263 + n.seed * 1274126177
+    h = (h ^ (h >> 13)) * 1274126177
+    h = h ^ (h >> 16)
+    (h & 0xffffff).to_f32() / 16777216.0
+}
+
+@overflow(wrap)
+pub fn Noise.value(n: Noise, x: f32, y: f32) -> f32 {
+    let fx: f32 = std.f32.floor(x)
+    let fy: f32 = std.f32.floor(y)
+    let ix: i32 = fx.to_i32()
+    let iy: i32 = fy.to_i32()
+    let tx: f32 = x - fx
+    let ty: f32 = y - fy
+    let u: f32 = tx * tx * (3.0 - 2.0 * tx)
+    let v: f32 = ty * ty * (3.0 - 2.0 * ty)
+    let a: f32 = mixf(n.hash(ix, iy), n.hash(ix + 1, iy), u)
+    let b: f32 = mixf(n.hash(ix, iy + 1), n.hash(ix + 1, iy + 1), u)
+    mixf(a, b, v)
+}
+
+/// Soma de oitavas, resultado entre 0 e 1.
+pub fn Noise.fbm(n: Noise, x: f32, y: f32, octaves: u64) -> f32 {
+    let sum: f32 = 0.0
+    let amp: f32 = 0.5
+    let total: f32 = 0.0
+    let px: f32 = x
+    let py: f32 = y
+    for i in 0..octaves {
+        sum += amp * n.value(px, py)
+        total += amp
+        amp *= 0.5
+        let qx: f32 = px * 1.62 + py * 1.18 + 17.3
+        py = py * 1.62 - px * 1.18 + 9.1
+        px = qx
+    }
+    sum / total
+}

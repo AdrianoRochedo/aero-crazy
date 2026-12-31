@@ -1,0 +1,91 @@
+namespace canyon
+
+/// Mísseis do F-22 nas proporções públicas, com o corpo um pouco mais grosso para serem vistos. Nariz em -z.
+pub struct MissileModel {}
+
+/// Quatro aletas em X: `z` do bordo de ataque, corda na raiz e na ponta, e alcance a partir do eixo.
+priv fn MissileModel.fins(mut b: MeshBuilder, z: f32, root: f32, tip: f32, sweep: f32, reach: f32) {
+    for i in 0..4 {
+        let a: f32 = 0.7853982 + 1.5707963 * i.to_f32()
+        let c: f32 = std.f32.cos(a)
+        let s: f32 = std.f32.sin(a)
+        let rings: Vec<Ring> = []
+        for end in 0..2 {
+            let r: f32 = if end == 0 { 0.05 } else { reach }
+            let lead: f32 = if end == 0 { z } else { z + sweep }
+            let chord: f32 = if end == 0 { root } else { tip }
+            let points: Vec<Vec3> = []
+            points.push(Vec3.of(c * r, s * r, lead))
+            points.push(Vec3.of(c * r - s * 0.012, s * r + c * 0.012, lead + chord * 0.5))
+            points.push(Vec3.of(c * r, s * r, lead + chord))
+            points.push(Vec3.of(c * r + s * 0.012, s * r - c * 0.012, lead + chord * 0.5))
+            rings.push(Ring { points: points })
+        }
+        b.loft_faceted(rings, METAL)
+        b.cap(rings[1], Vec3.of(c, s, 0.0), METAL)
+    }
+}
+
+priv fn MissileModel.tube(mut b: MeshBuilder, half: f32, radius: f32, nose: f32) {
+    let rings: Vec<Ring> = []
+    for i in 0..6 {
+        let t: f32 = i.to_f32() / 5.0
+        let r: f32 = radius * std.f32.sqrt(1.0 - (1.0 - t) * (1.0 - t) * 0.995)
+        rings.push(Ring.oval(0.0, 0.0, -half + nose * t, r, r, 14))
+    }
+    rings.push(Ring.oval(0.0, 0.0, half, radius, radius, 14))
+    b.loft(rings, PAINT)
+    b.cap(rings[6], Vec3.of(0.0, 0.0, 1.0), METAL)
+    let band: Vec<Ring> = []
+    band.push(Ring.oval(0.0, 0.0, -half * 0.42, radius * 1.02, radius * 1.02, 14))
+    band.push(Ring.oval(0.0, 0.0, -half * 0.38, radius * 1.02, radius * 1.02, 14))
+    b.loft(band, TRIM)
+}
+
+/// AIM-120: 3,66 m, asas no meio e aletas de controle na cauda.
+pub fn MissileModel.radar() -> MeshBuilder {
+    let b: MeshBuilder = MeshBuilder.new()
+    MissileModel.tube(mut b, 1.83, 0.12, 0.62)
+    MissileModel.fins(mut b, -0.05, 0.55, 0.12, 0.40, 0.30)
+    MissileModel.fins(mut b, 1.32, 0.42, 0.20, 0.20, 0.32)
+    b
+}
+
+/// AIM-9: 2,87 m, mais fino, com aletas pequenas.
+pub fn MissileModel.heat() -> MeshBuilder {
+    let b: MeshBuilder = MeshBuilder.new()
+    MissileModel.tube(mut b, 1.44, 0.09, 0.24)
+    MissileModel.fins(mut b, -0.78, 0.26, 0.10, 0.12, 0.17)
+    MissileModel.fins(mut b, 1.02, 0.36, 0.22, 0.14, 0.25)
+    b
+}
+
+/// Portas das baias: painel fino com a dobradiça na origem, estendido para -x.
+pub struct BayDoorModel {}
+
+pub fn BayDoorModel.build(width: f32, half: f32) -> MeshBuilder {
+    let b: MeshBuilder = MeshBuilder.new()
+    Parts.block(mut b, Vec3.of(-width * 0.5, -0.02, 0.0), 0.02, Vec3.of(width * 0.5, 0.0, half), Vec3.of(width * 0.5, 0.0, half), PAINT)
+    // Borda dentada, comum em aeronaves furtivas.
+    for i in 0..5 {
+        let z: f32 = half * (-0.8 + 0.4 * i.to_f32())
+        Parts.block(mut b, Vec3.of(-width * 1.03, -0.02, z), 0.02, Vec3.of(width * 0.05, 0.0, half * 0.12), Vec3.of(width * 0.05, 0.0, half * 0.12), METAL)
+    }
+    b
+}
+
+test "os misseis tem o comprimento publicado" {
+    let models: [f32; 2] = [3.66, 2.87]
+    for size in models {
+        let b: MeshBuilder = if size > 3.0 { MissileModel.radar() } else { MissileModel.heat() }
+        let front: f32 = 0.0
+        let back: f32 = 0.0
+        for v in 0..b.data.len() / VERTEX_FLOATS {
+            let z: f32 = b.data[v * VERTEX_FLOATS + 2]
+            if z < front { front = z }
+            if z > back { back = z }
+        }
+        assert absf(back - front - size) < 0.03
+        assert b.data.len() < 160000
+    }
+}

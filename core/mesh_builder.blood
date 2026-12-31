@@ -1,0 +1,156 @@
+namespace canyon
+
+/// Um anel de pontos: seção transversal de uma peça.
+pub struct Ring {
+    pub points: Vec<Vec3>
+}
+
+/// Seção de fuselagem (superelipse) no plano xy, na posição z.
+pub fn Ring.oval(cx: f32, cy: f32, z: f32, rx: f32, ry: f32, sides: u64) -> Ring {
+    let points: Vec<Vec3> = []
+    for i in 0..sides {
+        let a: f32 = 6.2831853 * i.to_f32() / sides.to_f32()
+        points.push(Vec3.of(cx + rx * std.f32.cos(a), cy + ry * std.f32.sin(a), z))
+    }
+    Ring { points: points }
+}
+
+/// Perfil aerodinâmico. `span` é a direção da envergadura (x ou y).
+pub fn Ring.airfoil(at: Vec3, chord: f32, thick: f32, vertical: bool) -> Ring {
+    let points: Vec<Vec3> = []
+    for i in 0..20 {
+        let a: f32 = 6.2831853 * i.to_f32() / 20.0
+        let c: f32 = 0.5 - 0.5 * std.f32.cos(a)
+        let body: f32 = std.f32.sqrt(c) * (1.0 - c) * 1.9 + 0.03
+        let h: f32 = thick * body * (if i <= 10 { 1.0 } else { -0.6 })
+        let z: f32 = at.z + (c - 0.3) * chord
+        points.push(if vertical { Vec3.of(at.x + h, at.y, z) } else { Vec3.of(at.x, at.y + h, z) })
+    }
+    Ring { points: points }
+}
+
+/// Perfil inclinado: `lean` é o ângulo da superfície a partir da vertical.
+pub fn Ring.canted(at: Vec3, chord: f32, thick: f32, lean: f32) -> Ring {
+    let ring: Ring = Ring.airfoil(Vec3.of(0.0, 0.0, at.z), chord, thick, true)
+    for p in mut ring.points { p = Vec3.of(at.x + p.x * std.f32.cos(lean), at.y - p.x * std.f32.sin(lean), p.z) }
+    ring
+}
+
+pub fn Ring.center(r: Ring) -> Vec3 {
+    let mid: Vec3 = Vec3.of(0.0, 0.0, 0.0)
+    for p in r.points { mid = mid.add(p) }
+    mid.scale(1.0 / r.points.len().to_f32())
+}
+
+/// Monta malhas unindo anéis. Vértice: posição, normal, material, livre.
+pub struct MeshBuilder {
+    pub data: Vec<f32>
+}
+
+pub fn MeshBuilder.new() -> MeshBuilder { MeshBuilder { data: [] } }
+
+priv fn MeshBuilder.vertex(mut b: MeshBuilder, p: Vec3, n: Vec3, material: f32) {
+    b.data.push(p.x)
+    b.data.push(p.y)
+    b.data.push(p.z)
+    b.data.push(n.x)
+    b.data.push(n.y)
+    b.data.push(n.z)
+    b.data.push(material)
+    b.data.push(0.0)
+}
+
+priv fn ring_normal(rings: Vec<Ring>, r: u64, i: u64) -> Vec3 {
+    let n: u64 = rings[r].points.len()
+    let r0: u64 = if r == 0 { 0 } else { r - 1 }
+    let r1: u64 = if r + 1 == rings.len() { r } else { r + 1 }
+    let along: Vec3 = rings[r1].points[i].sub(rings[r0].points[i])
+    let around: Vec3 = rings[r].points[(i + 1) % n].sub(rings[r].points[(i + n - 1) % n])
+    let normal: Vec3 = around.cross(along).normalized()
+    // Garante que a normal aponte para fora do centro do anel.
+    let out: Vec3 = rings[r].points[i].sub(rings[r].center())
+    if normal.dot(out) < 0.0 { normal.scale(-1.0) } else { normal }
+}
+
+pub fn MeshBuilder.loft(mut b: MeshBuilder, rings: Vec<Ring>, material: f32) {
+    let n: u64 = rings[0].points.len()
+    for r in 0..rings.len() - 1 {
+        for i in 0..n {
+            let j: u64 = (i + 1) % n
+            let p00: Vec3 = rings[r].points[i]
+            let p01: Vec3 = rings[r].points[j]
+            let p10: Vec3 = rings[r + 1].points[i]
+            let p11: Vec3 = rings[r + 1].points[j]
+            let n00: Vec3 = ring_normal(rings, r, i)
+            let n01: Vec3 = ring_normal(rings, r, j)
+            let n10: Vec3 = ring_normal(rings, r + 1, i)
+            let n11: Vec3 = ring_normal(rings, r + 1, j)
+            b.vertex(p00, n00, material)
+            b.vertex(p10, n10, material)
+            b.vertex(p11, n11, material)
+            b.vertex(p00, n00, material)
+            b.vertex(p11, n11, material)
+            b.vertex(p01, n01, material)
+        }
+    }
+}
+
+/// União facetada: arestas vivas em volta da seção, suave no comprimento.
+pub fn MeshBuilder.loft_faceted(mut b: MeshBuilder, rings: Vec<Ring>, material: f32) {
+    let n: u64 = rings[0].points.len()
+    for r in 0..rings.len() - 1 {
+        for i in 0..n {
+            let j: u64 = (i + 1) % n
+            let n0: Vec3 = facet_normal(rings, r, i)
+            let n1: Vec3 = facet_normal(rings, r + 1, i)
+            let p00: Vec3 = rings[r].points[i]
+            let p01: Vec3 = rings[r].points[j]
+            let p10: Vec3 = rings[r + 1].points[i]
+            let p11: Vec3 = rings[r + 1].points[j]
+            b.vertex(p00, n0, material)
+            b.vertex(p10, n1, material)
+            b.vertex(p11, n1, material)
+            b.vertex(p00, n0, material)
+            b.vertex(p11, n1, material)
+            b.vertex(p01, n0, material)
+        }
+    }
+}
+
+priv fn facet_normal(rings: Vec<Ring>, r: u64, i: u64) -> Vec3 {
+    let n: u64 = rings[r].points.len()
+    let j: u64 = (i + 1) % n
+    let r0: u64 = if r == 0 { 0 } else { r - 1 }
+    let r1: u64 = if r + 1 == rings.len() { r } else { r + 1 }
+    let along: Vec3 = rings[r1].points[i].add(rings[r1].points[j]).sub(rings[r0].points[i].add(rings[r0].points[j]))
+    let edge: Vec3 = rings[r].points[j].sub(rings[r].points[i])
+    let normal: Vec3 = edge.cross(along).normalized()
+    let mid: Vec3 = rings[r].center()
+    let out: Vec3 = rings[r].points[i].add(rings[r].points[j]).scale(0.5).sub(mid)
+    if normal.dot(out) < 0.0 { normal.scale(-1.0) } else { normal }
+}
+
+/// Fecha uma abertura com um leque plano voltado para `facing`.
+pub fn MeshBuilder.cap(mut b: MeshBuilder, ring: Ring, facing: Vec3, material: f32) {
+    let n: u64 = ring.points.len()
+    let mid: Vec3 = ring.center()
+    for i in 0..n {
+        b.vertex(mid, facing, material)
+        b.vertex(ring.points[i], facing, material)
+        b.vertex(ring.points[(i + 1) % n], facing, material)
+    }
+}
+
+pub fn MeshBuilder.resize(mut b: MeshBuilder, k: f32) {
+    for v in 0..b.data.len() / VERTEX_FLOATS {
+        for axis in 0..3 { b.data[v * VERTEX_FLOATS + axis] *= k }
+    }
+}
+
+/// Copia para a memória do navegador e devolve o número de vértices.
+pub fn MeshBuilder.write(b: MeshBuilder, mut out: [f32]) -> u32 {
+    let n: u64 = b.data.len()
+    if n > out.len() { return 0 }
+    for i in 0..n { out[i] = b.data[i] }
+    (n / VERTEX_FLOATS).to_u32()
+}

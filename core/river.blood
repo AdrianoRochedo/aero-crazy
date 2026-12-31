@@ -1,0 +1,32 @@
+namespace canyon
+
+/// Traçado do rio. `s` é a distância percorrida (o mundo avança em -z).
+@derive(Copy)
+pub struct River {
+    pub phase: f32
+    pub width: f32
+}
+
+pub fn River.with_seed(seed: u32) -> River { River.create(seed, 1.0) }
+
+pub fn River.create(seed: u32, width: f32) -> River {
+    River { phase: (seed % 997).to_f32() * 0.37, width: width }
+}
+
+pub fn River.center(r: River, s: f32) -> f32 {
+    46.0 * std.f32.sin(s * 0.0026 + r.phase) + 14.0 * std.f32.sin(s * 0.0061 + r.phase * 1.7)
+}
+
+pub fn River.half_width(r: River, s: f32) -> f32 {
+    r.width * (34.0 + 8.0 * std.f32.sin(s * 0.0061 + r.phase * 2.3) + 4.0 * std.f32.sin(s * 0.017))
+}
+
+/// Direção do rio em radianos (0 = reto para a frente).
+pub fn River.heading(r: River, s: f32) -> f32 {
+    std.f32.atan2(r.center(s + 4.0) - r.center(s - 4.0), 8.0)
+}
+
+test "as curvas do rio sao leves" {
+    let river: River = River.with_seed(7)
+    for i in 0..800 { assert absf(river.heading(i.to_f32() * 10.0)) < 0.22 }
+}

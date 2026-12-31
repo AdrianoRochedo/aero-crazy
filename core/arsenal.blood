@@ -1,0 +1,274 @@
+namespace canyon
+
+pub const MISSILE_NONE: f32 = 0.0
+/// AIM-120: radar próprio no fim do voo, navegação inercial até lá.
+pub const MISSILE_RADAR: f32 = 1.0
+/// AIM-9: segue o calor do alvo desde o lançamento.
+pub const MISSILE_HEAT: f32 = 2.0
+
+/// Carga ar-ar interna do F-22, segundo a Força Aérea dos EUA.
+pub const RADAR_LOAD: f32 = 6.0
+pub const HEAT_LOAD: f32 = 2.0
+pub const GUN_LOAD: f32 = 480.0
+/// 100 tiros por segundo: cada traçante desenhado representa seis projéteis.
+pub const GUN_CADENCE: f32 = 0.06
+pub const ROUNDS_PER_TRACER: f32 = 6.0
+pub const MAX_MISSILES: u64 = 4
+
+/// Desempenho em escala de jogo; alcance e velocidade reais não caberiam no percurso.
+@derive(Copy)
+pub struct MissileType {
+    pub cone: f32
+    pub near: f32
+    pub far: f32
+    pub lock_time: f32
+    pub ignition: f32
+    pub top_speed: f32
+    pub turn: f32
+    pub drop: f32
+    /// Distância em que o buscador do próprio míssil assume.
+    pub active: f32
+}
+
+pub fn MissileType.of(kind: f32) -> MissileType {
+    if kind == MISSILE_HEAT { MissileType { cone: 0.50, near: 35.0, far: 380.0, lock_time: 0.35, ignition: 0.0, top_speed: 260.0, turn: 4.6, drop: 0.0, active: 1000.0 } }
+    else { MissileType { cone: 0.42, near: 110.0, far: 840.0, lock_time: 0.75, ignition: 0.32, top_speed: 330.0, turn: 3.0, drop: 8.1, active: 260.0 } }
+}
+
+@derive(Copy)
+pub struct Missile {
+    pub x: f32
+    pub y: f32
+    pub s: f32
+    pub yaw: f32
+    pub climb: f32
+    pub speed: f32
+    pub age: f32
+    pub kind: f32
+    pub target: f32
+}
+
+pub fn Missile.none() -> Missile { Missile { x: 0.0, y: 0.0, s: 0.0, yaw: 0.0, climb: 0.0, speed: 0.0, age: 0.0, kind: MISSILE_NONE, target: -1.0 } }
+pub fn Missile.position(m: Missile) -> Vec3 { Vec3.of(m.x, m.y, -m.s) }
+pub fn Missile.burning(m: Missile) -> bool { m.age >= MissileType.of(m.kind).ignition }
+
+/// Cai da baia, acende o motor e persegue o ponto em que o alvo estará.
+pub fn Missile.fly(mut m: Missile, aim: Vec3, drift: f32, dt: f32) {
+    let t: MissileType = MissileType.of(m.kind)
+    m.age += dt
+    if m.age < t.ignition { m.climb -= 9.8 * dt }
+    else {
+        m.speed = approach(m.speed, t.top_speed, 1.9, dt)
+        let ahead: f32 = -aim.z - m.s
+        let wait: f32 = clampf(ahead / m.speed, 0.0, 3.0)
+        // Longe, segue a posição prevista pelo radar do avião; perto, o próprio buscador refina a mira.
+        let lead: f32 = if ahead < t.active { drift * wait } else { drift * wait * 0.4 }
+        let want: f32 = std.f32.atan2(aim.x + lead - m.x, if ahead > 1.0 { ahead } else { 1.0 })
+        m.yaw += clampf(want - m.yaw, -t.turn * dt, t.turn * dt)
+        m.climb = approach(m.climb, clampf((aim.y - m.y) * 3.5, -30.0, 30.0), 7.0, dt)
+    }
+    m.x += std.f32.sin(m.yaw) * m.speed * dt
+    m.s += std.f32.cos(m.yaw) * m.speed * dt
+    m.y += m.climb * dt
+}
+
+/// Armamento do F-22: mísseis nas baias, canhão, portas e travamento de alvo.
+@derive(Copy)
+pub struct Arsenal {
+    pub missiles: [Missile; 4]
+    pub radar: f32
+    pub heat: f32
+    pub rounds: f32
+    pub selected: f32
+    pub lock: f32
+    pub target: f32
+    /// Tipo do míssil que espera a porta abrir.
+    pub pending: f32
+    pub hold: f32
+    pub main_door: f32
+    pub left_door: f32
+    pub right_door: f32
+    pub gun_door: f32
+}
+
+pub fn Arsenal.full() -> Arsenal {
+    Arsenal {
+        missiles: [Missile.none(); 4], radar: RADAR_LOAD, heat: HEAT_LOAD, rounds: GUN_LOAD, selected: MISSILE_RADAR
+        lock: 0.0, target: -1.0, pending: MISSILE_NONE, hold: 0.0, main_door: 0.0, left_door: 0.0, right_door: 0.0, gun_door: 0.0
+    }
+}
+
+pub fn Arsenal.left(w: Arsenal, kind: f32) -> f32 { if kind == MISSILE_HEAT { w.heat } else { w.radar } }
+pub fn Arsenal.locked(w: Arsenal) -> bool { w.lock >= 1.0 && w.target >= 0.0 }
+
+/// Repõe toda a carga, sem mexer nos mísseis em voo nem nas portas.
+pub fn Arsenal.rearm(mut w: Arsenal) { w.radar = RADAR_LOAD; w.heat = HEAT_LOAD; w.rounds = GUN_LOAD }
+
+/// Um anel devolve parte da carga.
+pub fn Arsenal.resupply(mut w: Arsenal) {
+    w.radar = clampf(w.radar + 1.0, 0.0, RADAR_LOAD)
+    w.rounds = clampf(w.rounds + 160.0, 0.0, GUN_LOAD)
+}
+
+pub fn Arsenal.swap(mut w: Arsenal) {
+    if w.pending != MISSILE_NONE { return }
+    w.selected = if w.selected == MISSILE_RADAR { MISSILE_HEAT } else { MISSILE_RADAR }
+    w.lock = 0.0
+    w.target = -1.0
+}
+
+/// Gasta munição do canhão; devolve se há o que disparar.
+pub fn Arsenal.spend_rounds(mut w: Arsenal) -> bool {
+    if w.rounds < ROUNDS_PER_TRACER { return false }
+    w.rounds -= ROUNDS_PER_TRACER
+    true
+}
+
+priv fn Arsenal.engaged(w: Arsenal, id: f32) -> bool {
+    for m in w.missiles { if m.kind != MISSILE_NONE && m.target == id { return true } }
+    w.pending != MISSILE_NONE && w.target == id
+}
+
+/// O alvo está dentro do cone do buscador, na distância certa e sem pedra no caminho?
+priv fn Arsenal.sees(w: Arsenal, a: Aircraft, e: Encounter, terrain: Terrain) -> bool {
+    let t: MissileType = MissileType.of(w.selected)
+    let ahead: f32 = e.s - a.s
+    if e.kind != EncounterKind.Drone || ahead < t.near || ahead > t.far { return false }
+    if absf(std.f32.atan2(e.x - a.x, ahead) - a.yaw) > t.cone { return false }
+    for i in 1..8 {
+        let k: f32 = i.to_f32() / 8.0
+        if terrain.obstacle(mixf(a.x, e.x, k), mixf(a.s, e.s, k)) > CRUISE_ALTITUDE { return false }
+    }
+    true
+}
+
+/// Procura e trava o drone mais próximo do nariz. Devolve se acabou de travar.
+pub fn Arsenal.track(mut w: Arsenal, a: Aircraft, all: Encounters, cleared: Cleared, terrain: Terrain, dt: f32) -> bool {
+    if w.pending != MISSILE_NONE { return false }
+    let first: i32 = (a.s / SLOT_LENGTH).to_i32()
+    let found: f32 = -1.0
+    if w.left(w.selected) > 0.0 {
+        let best: f32 = 1000000.0
+        for i in 0..18 {
+            let id: i32 = first + i.to_i32()
+            let e: Encounter = all.at(id)
+            if e.kind == EncounterKind.Drone && !cleared.has(id) && !w.engaged(id.to_f32()) && w.sees(a, e, terrain) {
+                let off: f32 = absf(std.f32.atan2(e.x - a.x, e.s - a.s) - a.yaw)
+                // O alvo atual tem preferência, para a mira não pular.
+                let score: f32 = (e.s - a.s) * (0.4 + off * 3.0) * (if id.to_f32() == w.target { 0.3 } else { 1.0 })
+                if score < best { best = score; found = id.to_f32() }
+            }
+        }
+    }
+    if found != w.target { w.target = found; w.lock = 0.0 }
+    if found < 0.0 || w.lock >= 1.0 { return false }
+    w.lock += dt / MissileType.of(w.selected).lock_time
+    w.lock >= 1.0
+}
+
+/// Pede o lançamento: a porta abre primeiro. Devolve se foi aceito.
+pub fn Arsenal.request(mut w: Arsenal) -> bool {
+    if w.pending != MISSILE_NONE || !w.locked() || w.left(w.selected) <= 0.0 { return false }
+    let free: bool = false
+    for m in w.missiles { if m.kind == MISSILE_NONE { free = true } }
+    if !free { return false }
+    w.pending = w.selected
+    true
+}
+
+/// Anima as portas e solta o míssil quando a baia está aberta. Devolve se um míssil saiu.
+pub fn Arsenal.operate(mut w: Arsenal, a: Aircraft, firing_gun: bool, dt: f32) -> bool {
+    w.hold = clampf(w.hold - dt, 0.0, 9.0)
+    // Dois AIM-9: primeiro a baia direita, depois a esquerda.
+    let right_next: bool = w.heat > 1.0
+    let opening: bool = w.pending != MISSILE_NONE
+    let radar: bool = opening && w.pending == MISSILE_RADAR
+    let heat: bool = opening && w.pending == MISSILE_HEAT
+    let closing: f32 = if w.hold > 0.0 { 0.0 } else { -3.2 * dt }
+    w.main_door = clampf(w.main_door + (if radar { 7.0 * dt } else { closing }), 0.0, 1.0)
+    w.right_door = clampf(w.right_door + (if heat && right_next { 7.0 * dt } else { closing }), 0.0, 1.0)
+    w.left_door = clampf(w.left_door + (if heat && !right_next { 7.0 * dt } else { closing }), 0.0, 1.0)
+    w.gun_door = clampf(w.gun_door + (if firing_gun { 25.0 * dt } else { -0.6 * dt }), 0.0, 1.0)
+    if !opening { return false }
+    let door: f32 = if radar { w.main_door } else if right_next { w.right_door } else { w.left_door }
+    if door < 1.0 { return false }
+    let odd: bool = w.radar.to_i32() % 2 == 1
+    let side: f32 = if radar { if odd { -0.45 } else { 0.45 } } else if right_next { 1.9 } else { -1.9 }
+    w.launch(a, side)
+    true
+}
+
+priv fn Arsenal.launch(mut w: Arsenal, a: Aircraft, side: f32) {
+    let t: MissileType = MissileType.of(w.pending)
+    for i in 0..MAX_MISSILES {
+        if w.missiles[i].kind == MISSILE_NONE {
+            w.missiles[i] = Missile {
+                x: a.x + std.f32.cos(a.yaw) * side, y: a.y - (if t.drop > 0.0 { 0.9 } else { 0.3 }), s: a.s - std.f32.sin(a.yaw) * side
+                yaw: a.yaw, climb: -t.drop, speed: a.speed, age: 0.0, kind: w.pending, target: w.target
+            }
+            break
+        }
+    }
+    if w.pending == MISSILE_RADAR { w.radar -= 1.0 } else { w.heat -= 1.0 }
+    w.pending = MISSILE_NONE
+    w.hold = 0.55
+    w.lock = 0.0
+    w.target = -1.0
+}
+
+/// Avança um míssil. Devolve 0 em voo, 1 se atingiu o alvo, 2 se bateu ou se perdeu.
+pub fn Arsenal.guide(mut w: Arsenal, index: u64, all: Encounters, cleared: Cleared, terrain: Terrain, dt: f32) -> u32 {
+    let m: Missile = w.missiles[index]
+    let id: i32 = m.target.to_i32()
+    let e: Encounter = all.at(id)
+    let soon: Encounter = Encounters { clock: all.clock + 0.1, ..all }.at(id)
+    let gone: bool = cleared.has(id)
+    let straight: Vec3 = Vec3.of(m.x + std.f32.sin(m.yaw) * 100.0, m.y, -(m.s + std.f32.cos(m.yaw) * 100.0))
+    // Passos curtos: a 330 m/s um quadro inteiro poderia saltar o alvo.
+    for i in 0..4 {
+        m.fly(if gone { straight } else { e.position() }, if gone { 0.0 } else { (soon.x - e.x) * 10.0 }, dt * 0.25)
+        let near: bool = absf(m.x - e.x) < 5.0 && absf(m.s - e.s) < 5.0 && absf(m.y - e.y) < 5.0
+        if !gone && near { w.missiles[index] = Missile.none(); return 1 }
+        if m.age > 5.0 || m.y < 0.3 || terrain.obstacle(m.x, m.s) > m.y { w.missiles[index] = Missile.none(); return 2 }
+    }
+    w.missiles[index] = m
+    0
+}
+
+pub fn Arsenal.save(w: Arsenal, mut c: Cursor, mut out: [f32]) {
+    let own: [f32; 12] = [w.radar, w.heat, w.rounds, w.selected, w.lock, w.target, w.pending, w.hold, w.main_door, w.left_door, w.right_door, w.gun_door]
+    for v in own { c.put(mut out, v) }
+    for m in w.missiles {
+        let all: [f32; 9] = [m.x, m.y, m.s, m.yaw, m.climb, m.speed, m.age, m.kind, m.target]
+        for v in all { c.put(mut out, v) }
+    }
+}
+
+pub fn Arsenal.load(mut c: Cursor, data: [f32]) -> Arsenal {
+    let v: [f32; 12] = [0.0; 12]
+    for i in 0..12 { v[i] = c.take(data) }
+    let missiles: [Missile; 4] = [Missile.none(); 4]
+    for k in 0..MAX_MISSILES {
+        let m: [f32; 9] = [0.0; 9]
+        for i in 0..9 { m[i] = c.take(data) }
+        missiles[k] = Missile { x: m[0], y: m[1], s: m[2], yaw: m[3], climb: m[4], speed: m[5], age: m[6], kind: m[7], target: m[8] }
+    }
+    Arsenal {
+        missiles: missiles, radar: v[0], heat: v[1], rounds: v[2], selected: v[3], lock: v[4], target: v[5]
+        pending: v[6], hold: v[7], main_door: v[8], left_door: v[9], right_door: v[10], gun_door: v[11]
+    }
+}
+
+test "o canhao esvazia em 4,8 segundos de fogo continuo" {
+    let w: Arsenal = Arsenal.full()
+    let bursts: i32 = 0
+    for i in 0..500 { if w.spend_rounds() { bursts += 1 } }
+    assert bursts == 80
+    assert absf(bursts.to_f32() * GUN_CADENCE - 4.8) < 0.01
+}
+
+test "sem alvo travado nenhum missil sai" {
+    let w: Arsenal = Arsenal.full()
+    assert !w.request()
+    assert w.radar == RADAR_LOAD
+}

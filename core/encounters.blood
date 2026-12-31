@@ -1,0 +1,110 @@
+namespace canyon
+
+pub const SLOT_LENGTH: f32 = 50.0
+pub const ARCH_EVERY: f32 = 1600.0
+
+@derive(Copy, Eq)
+pub enum EncounterKind {
+    Empty
+    Drone
+    Dredger
+    Spire
+    FuelRing
+}
+
+/// Algo que o avião encontra no rio.
+@derive(Copy)
+pub struct Encounter {
+    pub kind: EncounterKind
+    pub x: f32
+    pub y: f32
+    pub s: f32
+    pub spin: f32
+    pub reach_x: f32
+    pub reach_s: f32
+}
+
+/// Distribui os encontros. Posição é função do tempo, então nada precisa ser guardado.
+@derive(Copy)
+pub struct Encounters {
+    pub river: River
+    pub noise: Noise
+    pub origin: f32
+    pub clock: f32
+}
+
+pub fn EncounterKind.code(k: EncounterKind) -> f32 {
+    match k { .Empty => 0.0, .Drone => 1.0, .Dredger => 2.0, .Spire => 3.0, .FuelRing => 4.0 }
+}
+
+pub fn Encounter.none(s: f32) -> Encounter {
+    Encounter { kind: .Empty, x: 0.0, y: 0.0, s: s, spin: 0.0, reach_x: 0.0, reach_s: 0.0 }
+}
+
+pub fn Encounter.position(e: Encounter) -> Vec3 { Vec3.of(e.x, e.y, -e.s) }
+
+pub fn Encounter.touches(e: Encounter, x: f32, s: f32, margin_x: f32, margin_s: f32) -> bool {
+    absf(e.x - x) < e.reach_x + margin_x && absf(e.s - s) < e.reach_s + margin_s
+}
+
+/// 0 no começo da partida, 1 a partir de 9 km.
+pub fn Encounters.progress(e: Encounters, s: f32) -> f32 { clampf((s - e.origin) / 9000.0, 0.0, 1.0) }
+
+priv fn Encounters.kind(e: Encounters, slot: i32, s: f32) -> EncounterKind {
+    if s < e.origin + 260.0 { return .Empty }
+    let from_arch: f32 = s - ARCH_EVERY * std.f32.floor(s / ARCH_EVERY + 0.5)
+    if absf(from_arch) < 60.0 { return .Empty }
+    let hard: f32 = e.progress(s)
+    let roll: f32 = e.noise.hash(slot, 911)
+    if slot % 7 == 3 && roll < 1.0 - 0.3 * hard { return .FuelRing }
+    if roll > 0.56 + 0.36 * hard { return .Empty }
+    let pick: f32 = e.noise.hash(slot, 912)
+    if pick < 0.42 { .Drone } else if pick < 0.74 { .Dredger } else { .Spire }
+}
+
+pub fn Encounters.at(e: Encounters, slot: i32) -> Encounter {
+    let s: f32 = slot.to_f32() * SLOT_LENGTH
+    let center: f32 = e.river.center(s)
+    let half: f32 = e.river.half_width(s)
+    let a: f32 = e.noise.hash(slot, 913)
+    let b: f32 = e.noise.hash(slot, 914)
+    match e.kind(slot, s) {
+        .Empty => Encounter.none(s)
+        .Drone => {
+            let pace: f32 = 0.5 + 0.5 * a + 0.7 * e.progress(s)
+            Encounter {
+                kind: .Drone
+                x: center + (half - 9.0) * (0.45 + 0.5 * b) * std.f32.sin(e.clock * pace + a * 6.28)
+                y: CRUISE_ALTITUDE + 0.7 * std.f32.sin(e.clock * 2.1 + b * 6.28)
+                s: s, spin: e.clock * 0.9 + a * 6.28, reach_x: 3.4, reach_s: 3.0
+            }
+        }
+        .Dredger => Encounter {
+            kind: .Dredger
+            x: center + (half - 13.0) * 0.75 * std.f32.sin(e.clock * (0.2 + 0.2 * a) + b * 6.28)
+            y: 0.0, s: s, spin: -e.river.heading(s), reach_x: 5.0, reach_s: 8.0
+        }
+        .Spire => {
+            let side: f32 = if a < 0.5 { -1.0 } else { 1.0 }
+            Encounter { kind: .Spire, x: center + side * half * (0.12 + 0.5 * b), y: -4.0, s: s, spin: a * 40.0, reach_x: 3.6, reach_s: 3.6 }
+        }
+        .FuelRing => Encounter {
+            kind: .FuelRing, x: center + half * 0.55 * (2.0 * a - 1.0), y: CRUISE_ALTITUDE, s: s
+            spin: -e.river.heading(s), reach_x: 6.8, reach_s: 0.5
+        }
+    }
+}
+
+test "os encontros ficam no rio e ha combustivel suficiente" {
+    let e: Encounters = Encounters { river: River.with_seed(7), noise: Noise { seed: 7 }, origin: 0.0, clock: 3.0 }
+    let last_fuel: f32 = 0.0
+    for i in 1..400 {
+        let it: Encounter = e.at(i.to_i32())
+        if it.kind != EncounterKind.Empty { assert absf(it.x - e.river.center(it.s)) < e.river.half_width(it.s) }
+        if it.kind == EncounterKind.FuelRing {
+            assert it.s - last_fuel < 2200.0
+            last_fuel = it.s
+        }
+    }
+    assert last_fuel > 15000.0
+}

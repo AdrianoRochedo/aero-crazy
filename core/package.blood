@@ -1,0 +1,5 @@
+Package {
+    name: "canyon"
+    version: "0.1.0"
+    ffi: Ffi { symbols: ["world_start", "world_frame", "terrain_rows", "terrain_trees", "water_mesh", "model_mesh", "city_buildings"] }
+}

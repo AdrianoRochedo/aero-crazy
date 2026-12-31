@@ -1,0 +1,8 @@
+namespace canyon
+
+/// Luz do sol (ou da lua) compartilhada entre relevo e renderização.
+pub struct Sun {}
+
+pub fn Sun.direction(low: bool) -> Vec3 {
+    if low { Vec3.of(-0.40, 0.17, -0.90).normalized() } else { Vec3.of(-0.62, 0.55, -0.56).normalized() }
+}

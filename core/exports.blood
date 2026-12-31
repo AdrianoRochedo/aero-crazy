@@ -1,0 +1,93 @@
+namespace canyon
+
+/// Fronteira com o navegador: única parte que o JavaScript enxerga.
+@export("world_start")
+pub fn world_start(seed: u32, place: u32, mut state: [f32]) { World.start(seed, Setting.decode(place)).save(mut state) }
+
+/// Avança a simulação. `buttons`: 1 atira, 2 começa, 4 em passeio, 8 volta ao menu,
+/// 16 câmera de dentro, 32 avião é o F-22, 64 lança míssil, 128 troca o míssil. `scene` é descrita em `World.write_scene`. `frame`: 0 view_proj, 16 reflexo, 32 avião, 48 olho,
+/// 51 direita, 54 cima, 57 frente, 60 sol, 63 hélice, 64 velocidade, 65 distância,
+/// 66 dentro da cabine, 67 inclinação, 68 rumo, 69 projeção da cabine.
+@export("world_frame")
+pub fn world_frame(seed: u32, place: u32, mut state: [f32], steer: f32, throttle: f32, buttons: u32, dt: f32, aspect: f32, mut frame: [f32], mut scene: [f32]) {
+    let w: World = World.load(seed, Setting.decode(place), state)
+    w.step(Controls { steer: steer, throttle: throttle, fire: buttons & 1 != 0, start: buttons & 2 != 0, tour: buttons & 4 != 0, menu: buttons & 8 != 0, launch: buttons & 64 != 0, swap: buttons & 128 != 0, jet: buttons & 32 != 0 }, dt)
+    w.save(mut state)
+    w.write_scene(mut scene)
+    // Depois de uma queda, a câmera externa mostra o que aconteceu.
+    let inside: bool = buttons & 16 != 0 && (w.session.flying() || w.session.phase == PHASE_READY)
+    let v: CameraView = if inside { CockpitCamera.view(w.aircraft, buttons & 32 != 0, aspect) } else { w.camera.view(w.aircraft, aspect) }
+    v.view_proj.write(mut frame, 0)
+    v.view_proj.mul(Mat4.mirror_y()).write(mut frame, 16)
+    w.aircraft.model_matrix().write(mut frame, 32)
+    write_vec3(v.eye, mut frame, 48)
+    write_vec3(v.right.scale(v.tan_half * aspect), mut frame, 51)
+    write_vec3(v.up.scale(v.tan_half), mut frame, 54)
+    write_vec3(v.fwd, mut frame, 57)
+    write_vec3(w.terrain.sun, mut frame, 60)
+    frame[63] = w.aircraft.prop
+    frame[64] = w.aircraft.speed
+    frame[65] = w.aircraft.s
+    frame[66] = if inside { 1.0 } else { 0.0 }
+    frame[67] = w.aircraft.roll
+    frame[68] = w.aircraft.yaw
+    v.near_projection(aspect).write(mut frame, 69)
+}
+
+priv fn write_vec3(v: Vec3, mut out: [f32], at: u64) {
+    out[at] = v.x
+    out[at + 1] = v.y
+    out[at + 2] = v.z
+}
+
+@export("terrain_rows")
+pub fn terrain_rows(seed: u32, place: u32, chunk: i32, from: u32, to: u32, mut out: [f32]) {
+    Terrain.create(seed, Setting.decode(place)).build_rows(chunk, from.to_u64(), to.to_u64(), mut out)
+}
+
+@export("terrain_trees")
+pub fn terrain_trees(seed: u32, place: u32, chunk: i32, mut out: [f32]) -> u32 {
+    Terrain.create(seed, Setting.decode(place)).scatter_trees(chunk, mut out).to_u32()
+}
+
+@export("water_mesh")
+pub fn water_mesh(seed: u32, place: u32, chunk: i32, mut out: [f32]) {
+    Water { terrain: Terrain.create(seed, Setting.decode(place)) }.build(chunk, mut out)
+}
+
+/// 0 = dupla cauda, 1 = hélice, 2 = árvore, 3 = F-22, 4 = sentinela,
+/// 5 = draga, 6 = agulha, 7 = anel, 8 = arco, 9 = projétil,
+/// 10 = palmeira, 11 = portal, 12 = farol, 13 = árvore redonda, 14 = prédio,
+/// 15 = cabine clássica, 16 = cabine do F-22,
+/// 17 = AIM-120, 18 = AIM-9, 19 = porta da baia central, 20 = porta lateral. Devolve o número de vértices.
+@export("model_mesh")
+pub fn model_mesh(kind: u32, mut out: [f32]) -> u32 {
+    if kind == 0 { AircraftModel.body().write(mut out) }
+    else if kind == 1 { AircraftModel.propeller().write(mut out) }
+    else if kind == 3 { RaptorModel.body().write(mut out) }
+    else if kind == 4 { DroneModel.build().write(mut out) }
+    else if kind == 5 { DredgerModel.build().write(mut out) }
+    else if kind == 6 { SpireModel.build().write(mut out) }
+    else if kind == 7 { FuelRingModel.build().write(mut out) }
+    else if kind == 8 { ArchModel.build().write(mut out) }
+    else if kind == 9 { ShotModel.build().write(mut out) }
+    else if kind == 10 { PalmModel.build().write(mut out) }
+    else if kind == 11 { GateModel.build().write(mut out) }
+    else if kind == 12 { BeaconModel.build().write(mut out) }
+    else if kind == 13 { RoundTreeModel.build().write(mut out) }
+    else if kind == 14 { TowerModel.build().write(mut out) }
+    else if kind == 15 { ClassicCockpit.build().write(mut out) }
+    else if kind == 16 { JetCockpit.build().write(mut out) }
+    else if kind == 17 { MissileModel.radar().write(mut out) }
+    else if kind == 18 { MissileModel.heat().write(mut out) }
+    else if kind == 19 { BayDoorModel.build(0.80, 1.7).write(mut out) }
+    else if kind == 20 { BayDoorModel.build(0.42, 1.35).write(mut out) }
+    else { TreeModel.build().write(mut out) }
+}
+
+/// Prédios de um trecho, 8 valores cada; só Porto Lume tem.
+@export("city_buildings")
+pub fn city_buildings(seed: u32, place: u32, chunk: i32, mut out: [f32]) -> u32 {
+    let t: Terrain = Terrain.create(seed, Setting.decode(place))
+    if t.relief.form == Landform.City { t.city().write_chunk(chunk, mut out).to_u32() } else { 0 }
+}

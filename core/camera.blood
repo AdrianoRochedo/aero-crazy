@@ -1,0 +1,69 @@
+namespace canyon
+
+/// Câmera externa, que segue o avião com suavidade.
+@derive(Copy)
+pub struct ChaseCamera {
+    pub x: f32
+    pub yaw: f32
+    pub pull: f32
+}
+
+/// Resultado de uma câmera, pronto para o renderizador.
+@derive(Copy)
+pub struct CameraView {
+    pub eye: Vec3
+    pub right: Vec3
+    pub up: Vec3
+    pub fwd: Vec3
+    pub view_proj: Mat4
+    pub tan_half: f32
+}
+
+pub fn CameraView.look(eye: Vec3, fwd: Vec3, roll: f32, tan_half: f32, aspect: f32) -> CameraView {
+    let flat: Vec3 = fwd.cross(Vec3.of(0.0, 1.0, 0.0)).normalized()
+    let lift: Vec3 = flat.cross(fwd)
+    let cr: f32 = std.f32.cos(roll)
+    let sr: f32 = std.f32.sin(roll)
+    let right: Vec3 = flat.scale(cr).sub(lift.scale(sr))
+    let up: Vec3 = lift.scale(cr).add(flat.scale(sr))
+    let proj: Mat4 = Mat4.perspective(tan_half, aspect, 0.5, 2400.0)
+    CameraView { eye: eye, right: right, up: up, fwd: fwd, view_proj: proj.mul(Mat4.view(eye, right, up, fwd)), tan_half: tan_half }
+}
+
+pub fn ChaseCamera.behind(a: Aircraft) -> ChaseCamera { ChaseCamera { x: a.x, yaw: a.yaw, pull: 0.0 } }
+
+pub fn ChaseCamera.update(mut c: ChaseCamera, a: Aircraft, dt: f32) {
+    c.yaw = approach(c.yaw, a.yaw * 0.72, 2.2, dt)
+    c.x = approach(c.x, a.x - std.f32.sin(c.yaw) * 19.0, 6.5, dt)
+    c.pull = approach(c.pull, (a.speed - MIN_SPEED) / (MAX_SPEED - MIN_SPEED), 2.0, dt)
+}
+
+pub fn ChaseCamera.view(c: ChaseCamera, a: Aircraft, aspect: f32) -> CameraView {
+    let eye: Vec3 = Vec3.of(c.x, a.y + 5.6, -(a.s - 17.0 - 4.0 * c.pull))
+    let fwd: Vec3 = Vec3.of(std.f32.sin(c.yaw), -0.13, -std.f32.cos(c.yaw)).normalized()
+    CameraView.look(eye, fwd, a.roll * 0.12, 0.56 + 0.1 * c.pull, aspect)
+}
+
+/// Câmera do piloto: presa ao avião, com a cabeça resistindo um pouco às manobras.
+pub struct CockpitCamera {}
+
+/// Olho do piloto em relação ao centro do avião. 0 = dupla cauda, 1 = F-22.
+pub fn CockpitCamera.seat(jet: bool) -> Vec3 {
+    if jet { Vec3.of(0.0, 0.98, -4.3) } else { Vec3.of(0.0, 0.92, -1.9) }
+}
+
+pub fn CockpitCamera.view(a: Aircraft, jet: bool, aspect: f32) -> CameraView {
+    let pull: f32 = (a.speed - MIN_SPEED) / (MAX_SPEED - MIN_SPEED)
+    let seat: Vec3 = CockpitCamera.seat(jet)
+    let m: Mat4 = a.model_matrix()
+    let offset: Vec3 = Vec3.of(m.m[4], m.m[5], m.m[6]).scale(seat.y).add(Vec3.of(m.m[8], m.m[9], m.m[10]).scale(seat.z))
+    let yaw: f32 = a.yaw + a.roll * 0.05
+    let fwd: Vec3 = Vec3.of(std.f32.sin(yaw), a.pitch * 0.8 - 0.045, -std.f32.cos(yaw)).normalized()
+    CameraView.look(a.position().add(offset), fwd, a.roll * 0.86, 0.60 + 0.08 * pull, aspect)
+}
+
+/// Projeção só com a rotação, para desenhar a cabine sem perder precisão longe da origem.
+pub fn CameraView.near_projection(v: CameraView, aspect: f32) -> Mat4 {
+    let origin: Vec3 = Vec3.of(0.0, 0.0, 0.0)
+    Mat4.perspective(v.tan_half, aspect, 0.04, 12.0).mul(Mat4.view(origin, v.right, v.up, v.fwd))
+}

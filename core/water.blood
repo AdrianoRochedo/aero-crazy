@@ -1,0 +1,27 @@
+namespace canyon
+
+pub const WATER_COLS: u64 = 90
+pub const WATER_ROWS: u64 = 48
+
+/// Superfície do rio. Cada vértice: x, z, profundidade, luz do sol.
+@derive(Copy)
+pub struct Water {
+    pub terrain: Terrain
+}
+
+pub fn Water.build(w: Water, chunk: i32, mut out: [f32]) {
+    for row in 0..WATER_ROWS + 1 {
+        let s: f32 = (chunk.to_f32() + row.to_f32() / WATER_ROWS.to_f32()) * CHUNK_LENGTH
+        for col in 0..WATER_COLS + 1 {
+            let u: f32 = 2.0 * col.to_f32() / WATER_COLS.to_f32() - 1.0
+            let sea: f32 = w.terrain.relief.sea
+            let span: f32 = if sea > 0.0 { sea * (0.4 + 0.6 * u * u) } else { w.terrain.river.half_width(s) + 6.0 }
+            let x: f32 = w.terrain.river.center(s) + u * span
+            let at: u64 = (row * (WATER_COLS + 1) + col) * 4
+            out[at] = x
+            out[at + 1] = -s
+            out[at + 2] = -w.terrain.height(x, s)
+            out[at + 3] = w.terrain.sunlight(x, 0.0, s)
+        }
+    }
+}

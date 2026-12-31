@@ -1,0 +1,20 @@
+namespace canyon
+
+/// Lê e grava o estado em sequência na memória que o navegador guarda.
+@derive(Copy)
+pub struct Cursor {
+    pub at: u64
+}
+
+pub fn Cursor.start() -> Cursor { Cursor { at: 0 } }
+
+pub fn Cursor.put(mut c: Cursor, mut out: [f32], v: f32) {
+    out[c.at] = v
+    c.at += 1
+}
+
+pub fn Cursor.take(mut c: Cursor, data: [f32]) -> f32 {
+    let v: f32 = data[c.at]
+    c.at += 1
+    v
+}

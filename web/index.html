@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aero Crazy</title>
+<style>
+html, body { margin: 0; height: 100%; background: #20262b; overflow: hidden; }
+canvas { display: block; width: 100vw; height: 100vh; }
+body { color: #fff; font: 500 16px/1.4 system-ui, sans-serif; }
+[hidden] { display: none !important; }
+#hud { position: fixed; inset: 20px 24px; pointer-events: none; text-shadow: 0 1px 3px rgba(0,0,0,.75), 0 0 14px rgba(0,0,0,.55); }
+#hud div { position: absolute; }
+#hud output { font-variant-numeric: tabular-nums; font-size: 26px; line-height: 1.2; display: block; }
+#hud .tl { left: 0; top: 0; display: flex; gap: 32px; }
+#hud .bl { left: 0; bottom: 0; } #hud .br { right: 0; bottom: 0; text-align: right; }
+#hud .fuel { left: 50%; bottom: 0; width: min(300px, 34vw); transform: translateX(-50%); text-align: center; }
+#fuel { display: block; height: 14px; margin-top: 6px; border: 2px solid #fff; border-radius: 3px; overflow: hidden; background: #0007; }
+#fuel::before { content: ""; display: block; height: 100%; width: calc(var(--level, 1) * 100%); background: #5fe0a8; }
+#fuel.low::before { background: #ff5a3c; }
+#hud.tour .war { display: none; }
+/* Na cabine, os instrumentos do avião mostram estes dados. */
+@media (min-aspect-ratio: 5/4) { #hud.inside .bl, #hud.inside .br, #hud.inside .arms, #hud.inside .fuel { display: none; } }
+#hud .arms { right: 0; bottom: 74px; text-align: right; display: grid; gap: 2px; }
+#hud .arms span { padding: 1px 8px; border-right: 3px solid transparent; }
+#hud .arms output { display: inline-block; min-width: 2.2em; font-size: 19px; }
+#arms[data-selected=radar] .radar, #arms[data-selected=heat] .heat { border-color: #7df5c0; color: #7df5c0; }
+#target { position: fixed; left: 0; top: 0; pointer-events: none; color: #d4e6e2; font-size: 14px; text-align: center; text-shadow: 0 1px 3px #000c; }
+#target i { display: block; width: var(--size, 60px); height: var(--size, 60px); border: 2px dashed currentColor; border-radius: 4px; }
+#target output { position: absolute; left: calc(100% + 14px); top: 50%; transform: translateY(-50%); white-space: nowrap; }
+#target.locked { color: #7df5c0; } #target.locked i { border-style: solid; transform: rotate(45deg) scale(.8); }
+#notice { left: 50%; top: 17%; transform: translateX(-50%); font-size: 30px; opacity: 0; transition: opacity .3s; white-space: nowrap; }
+#notice.on { opacity: 1; }
+button { border: 1px solid #ffffff66; border-radius: 6px; background: #142026cc; color: #fff; font: inherit; cursor: pointer; }
+button:hover { background: #22343c; }
+button:focus-visible, input:focus-visible + span { outline: 2px solid #fff; outline-offset: 2px; }
+#sound { position: fixed; top: 20px; right: 24px; padding: 8px 14px; font-size: 15px; z-index: 2; }
+#menu { position: fixed; inset: 0; display: grid; place-items: safe center start; padding: 24px clamp(24px, 7vw, 110px); overflow: auto;
+  background: linear-gradient(90deg, #0b1418e0, #0b141899 45%, #0b141800 75%); }
+#menu section { max-width: 720px; }
+#text, #keys { max-width: 470px; }
+#title { margin: 0; font-size: clamp(38px, 5.4vw, 64px); line-height: 1.05; font-weight: 750; text-wrap: balance; }
+#text { margin: 12px 0 22px; font-size: 18px; }
+fieldset { border: 0; margin: 0 0 14px; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+legend { padding: 0; margin-bottom: 6px; color: #d5dfe2; font-size: 15px; }
+label { cursor: pointer; } label input { position: absolute; opacity: 0; }
+label span { display: block; padding: 7px 14px; border: 1px solid #ffffff59; border-radius: 6px; background: #14202699; }
+label:hover span { background: #22343c; }
+label input:checked + span { background: #f0e4cf; border-color: #f0e4cf; color: #1a1512; }
+#actions { display: flex; gap: 10px; margin-top: 22px; }
+#actions button { padding: 11px 24px; font-size: 18px; }
+#play { background: #c4482a; border-color: #c4482a; } #play:hover { background: #d95a3a; }
+#keys { margin: 20px 0 0; color: #d5dfe2; font-size: 15px; }
+#error { position: fixed; inset: 0; display: grid; place-items: center; color: #fff; font: 18px system-ui, sans-serif; padding: 32px; }
+@media (max-height: 640px) { #title { font-size: 38px; } #text { margin: 8px 0 12px; font-size: 16px; } fieldset { margin-bottom: 8px; } legend { margin-bottom: 3px; }
+  label span { padding: 4px 12px; } #actions { margin-top: 12px; } #actions button { padding: 8px 20px; } #keys { margin-top: 10px; } }
+@media (prefers-reduced-motion: reduce) { #notice { transition: none; } }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="hud" hidden>
+  <div class="tl war"><span>Pontos<output id="score"></output></span><span>Recorde<output id="best"></output></span><span>Vidas<output id="lives"></output></span><span>Trecho<output id="stage"></output></span></div>
+  <div id="notice" role="status"></div>
+  <div class="bl">Velocidade<output id="speed"></output></div>
+  <div class="fuel war">Combustível<span id="fuel" role="meter" aria-label="Combustível" aria-valuemin="0" aria-valuemax="100"></span></div>
+  <div class="arms war" id="arms" hidden><span class="radar">AIM-120 <output id="radar"></output></span><span class="heat">AIM-9 <output id="heat"></output></span><span>20 mm <output id="rounds"></output></span></div>
+  <div class="br">Distância<output id="distance"></output></div>
+</div>
+<div id="target" hidden><i></i><output></output></div>
+<button id="sound" type="button"></button>
+<div id="menu"><section>
+  <h1 id="title">Aero Crazy</h1>
+  <p id="text"></p>
+  <div id="options"></div>
+  <div id="actions"><button id="play" type="button">Voar</button><button id="quit" type="button" hidden>Menu</button></div>
+  <p id="keys">← → vira, ↑ ↓ acelera e freia, espaço atira. T troca o avião, C troca a câmera, P pausa.<br>No F-22: F lança o míssil, Q troca entre AIM-120 e AIM-9.</p>
+</section></div>
+<div id="error" hidden></div>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>

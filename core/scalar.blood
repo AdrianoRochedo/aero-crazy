@@ -1,0 +1,15 @@
+namespace canyon
+
+pub fn clampf(x: f32, lo: f32, hi: f32) -> f32 {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+pub fn mixf(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+pub fn absf(x: f32) -> f32 { if x < 0.0 { -x } else { x } }
+pub fn smooth(lo: f32, hi: f32, x: f32) -> f32 {
+    let t: f32 = clampf((x - lo) / (hi - lo), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+/// Aproxima `from` de `to` de forma independente da taxa de quadros.
+pub fn approach(from: f32, to: f32, rate: f32, dt: f32) -> f32 {
+    to + (from - to) * std.f32.exp(-rate * dt)
+}

@@ -1,0 +1,72 @@
+namespace canyon
+
+/// Um ponto do terreno, com o que todas as fórmulas de relevo precisam.
+@derive(Copy)
+pub struct Site {
+    pub x: f32
+    pub s: f32
+    /// Distância até a margem; negativa dentro do canal.
+    pub shore: f32
+    pub noise: Noise
+}
+
+/// Leito do rio, igual em todos os relevos com margens.
+pub fn Site.bed(p: Site) -> f32 { -0.4 - 5.0 * smooth(0.0, 16.0, -p.shore) }
+
+priv fn Site.ridge(p: Site, scale: f32, octaves: u64) -> f32 {
+    1.0 - absf(2.0 * p.noise.fbm(p.x * scale, p.s * scale, octaves) - 1.0)
+}
+
+pub fn Landform.height(f: Landform, p: Site) -> f32 {
+    match f { .Canyon => p.canyon(), .Islands => p.islands(), .Fjord => p.fjord(), .City => p.city() }
+}
+
+/// Paredes em degraus com ravinas.
+priv fn Site.canyon(p: Site) -> f32 {
+    if p.shore <= 0.0 { return p.bed() }
+    let gully: f32 = p.ridge(0.013, 3)
+    let rough: f32 = p.noise.fbm(p.x * 0.06 + 40.0, p.s * 0.06, 4)
+    let inland: f32 = p.shore - (gully * 34.0 + (rough - 0.5) * 16.0) * smooth(3.0, 34.0, p.shore)
+    if inland < 0.0 { inland = 0.0 }
+    let top: f32 = 46.0 + 62.0 * p.noise.fbm(p.x * 0.0045 + 9.0, p.s * 0.0045 + 3.0, 2)
+    let rise: f32 = smooth(5.0, 60.0, inland) * 5.0
+    let step: f32 = std.f32.floor(rise)
+    let ledge: f32 = (step + smooth(0.3, 0.75, rise - step)) / 5.0
+    let wall: f32 = mixf(rise / 5.0, ledge, 0.7)
+    let bank: f32 = -0.4 + 0.16 * p.shore * (1.0 - smooth(10.0, 60.0, p.shore)) + 4.0 * smooth(10.0, 60.0, p.shore)
+    bank + top * wall + (rough - 0.5) * (1.2 * smooth(0.0, 12.0, p.shore) + 9.0 * wall)
+}
+
+/// Mar aberto com ilhas: praia rasa e torres de calcário cobertas de mata.
+/// Entre 130 e 200 m da rota há sempre um canal externo livre, onde fica o limite do mapa.
+priv fn Site.islands(p: Site) -> f32 {
+    let open: f32 = smooth(-6.0, 46.0, p.shore)
+    let mass: f32 = p.noise.fbm(p.x * 0.0085 + 70.0, p.s * 0.0085, 3) * open * (1.0 - smooth(105.0, 135.0, p.shore) * (1.0 - smooth(195.0, 222.0, p.shore)))
+    let rough: f32 = p.noise.fbm(p.x * 0.055, p.s * 0.055 + 20.0, 4)
+    let sand: f32 = -11.0 + 9.2 * smooth(0.22, 0.44, mass) + 4.6 * smooth(0.43, 0.54, mass)
+    let core: f32 = mass + (rough - 0.5) * 0.10
+    let tower: f32 = smooth(0.535, 0.60, core) * (22.0 + 52.0 * p.noise.fbm(p.x * 0.012 + 5.0, p.s * 0.012, 2)) + smooth(0.60, 0.80, core) * 58.0
+    sand + tower + (rough - 0.5) * (1.6 * smooth(0.44, 0.5, mass) + 13.0 * smooth(0.55, 0.65, core))
+}
+
+/// Paredões altos que mergulham na água, com cristas afiadas.
+priv fn Site.fjord(p: Site) -> f32 {
+    if p.shore <= 0.0 { return p.bed() * 2.2 + 0.48 }
+    let ridge: f32 = p.ridge(0.0065, 5)
+    let spur: f32 = p.ridge(0.021, 4)
+    let inland: f32 = p.shore - 26.0 * (1.0 - spur) * smooth(2.0, 30.0, p.shore)
+    if inland < 0.0 { inland = 0.0 }
+    let climb: f32 = smooth(-30.0, 215.0, inland) - 0.0417
+    let base: f32 = 0.10 * p.shore * (1.0 - smooth(20.0, 80.0, p.shore)) + 3.0 * smooth(20.0, 80.0, p.shore)
+    let peak: f32 = 105.0 + 215.0 * ridge * ridge
+    if climb < 0.0 { climb = 0.0 }
+    -0.4 + base + peak * climb * smooth(0.0, 26.0, inland) + (spur - 0.5) * 34.0 * smooth(8.0, 90.0, inland)
+}
+
+/// Cais reto, bairros planos e colinas ao fundo.
+priv fn Site.city(p: Site) -> f32 {
+    if p.shore <= 0.0 { return p.bed() }
+    let hill: f32 = smooth(150.0, 270.0, p.shore)
+    let step: f32 = 3.0 * smooth(0.0, 1.6, p.shore) + 1.6 * smooth(12.0, 13.6, p.shore)
+    -0.4 + step + hill * (28.0 + 58.0 * p.noise.fbm(p.x * 0.01, p.s * 0.01, 4))
+}
