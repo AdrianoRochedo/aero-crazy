@@ -4,7 +4,7 @@
 
 Jogo original de voo 3D no navegador, por cânions, arquipélagos, fiordes e uma cidade à beira d'água.
 
-**[Jogar](https://adrianorochedo.github.io/aero-crazy/)**, com teclado, em um navegador com WebGL2. Para jogar sem internet, baixe `jogar.html` e abra com dois cliques.
+**[Jogar](https://adrianorochedo.github.io/aero-crazy/)**, com teclado, em um navegador com WebGL2. Para jogar sem internet, baixe `jogar.html` e abra com dois cliques. O [trailer](https://adrianorochedo.github.io/aero-crazy/#trailer) tem 40 segundos, e o modo como foi gravado está em [trailer/roteiro.md](trailer/roteiro.md).
 
 | Tecla | Ação |
 |---|---|
