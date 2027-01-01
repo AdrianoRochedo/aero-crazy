@@ -48,15 +48,42 @@ flowchart LR
 
 **Duas implementações equivalentes.** Em Blood, que não tem variáveis globais, a partida é gravada e relida a cada quadro. Em C#, ela vive em objetos, e cada cenário é uma classe que herda de `Relief`. O teste `compare/parity.mjs` envia os mesmos comandos aos dois núcleos e compara malhas, placar, eventos e posições.
 
-| Medida do núcleo | Blood | .NET 11 com AOT |
-|---|---|---|
-| Simular um quadro | 0,026 ms | 0,030 ms |
-| Criar um trecho de cenário | 46 ms | 55 ms |
-| Tamanho comprimido | 54 KB | 2,1 MB |
-
-Medido no Chrome, em um servidor Xeon de 2,1 GHz. Para medir no seu computador, abra [comparar.html](https://adrianorochedo.github.io/aero-crazy/comparar.html).
-
 **Distribuição.** Cada página é um único arquivo HTML, com o código e o WebAssembly comprimidos dentro dela. Não há servidor de jogo nem banco de dados, e nada é baixado de outros sites.
+
+## Blood e C#: comparação
+
+As medidas abaixo são do núcleo, com a mesma partida e a mesma geometria nas duas linguagens.
+
+| | Blood 0.0.28 | C#, .NET 11 com AOT | C#, .NET 11 sem AOT |
+|---|---|---|---|
+| Simular um quadro | 0,026 ms | 0,030 ms | 0,235 ms |
+| Quadro mais lento | 0,6 ms | 0,8 ms | 12,6 ms |
+| Criar um trecho de cenário | 46 ms | 55 ms | 563 ms |
+| Abrir o núcleo | 6 a 18 ms | 250 ms | 174 ms |
+| Tamanho comprimido | 54 KB | 2,1 MB | 1,0 MB |
+| Compilar tudo | 10 s | 46 s | 12 s |
+| Compilar após mudar um arquivo | cerca de 1 s | 44 s | 6 s |
+
+Medido no Chrome, em um servidor Xeon de 2,1 GHz. Os valores mudam de uma máquina para outra. Para medir no seu computador, abra [comparar.html](https://adrianorochedo.github.io/aero-crazy/comparar.html).
+
+| | Blood | C# |
+|---|---|---|
+| Linhas de código do núcleo | 2.294, em 32 arquivos | 2.458, em 66 arquivos |
+| Memória | Posse verificada na compilação, sem coletor de lixo | Coletor de lixo |
+| Organização | Tipos com métodos, sem herança | Classes, com herança |
+| Estado da partida | Gravado e relido a cada quadro | Mantido em objetos |
+| O que vai para o navegador | Um arquivo WebAssembly | O jogo, o runtime do .NET e seu carregador |
+| Maturidade | Versão inicial, sem compatibilidade garantida antes da 1.0 | Plataforma estável, com suporte da Microsoft até novembro de 2028 nesta versão |
+
+### Conclusões sobre o uso do Blood
+
+- **Funcionou para este jogo.** Todo o núcleo foi escrito em Blood, com 26 testes automatizados, sem precisar trocar de linguagem.
+- **A maior vantagem foi o tamanho.** O núcleo em Blood é cerca de 40 vezes menor que o de .NET com AOT e abre em poucos milissegundos. Isso importa em uma página que precisa carregar rápido.
+- **A velocidade não decidiu.** O Blood foi um pouco mais rápido, mas os dois simulam um quadro em muito menos que os 16,7 ms disponíveis a 60 quadros por segundo.
+- **Compilar rápido ajudou no ajuste fino.** Mudar uma regra e testar de novo leva cerca de um segundo.
+- **A falta de variáveis globais exigiu mais código.** Foi preciso gravar e reler a partida a cada quadro. Em troca, o estado fica todo em um só lugar, o que facilita repetir e comparar partidas.
+- **O risco é a maturidade.** Os autores descrevem o Blood como muito inicial, avisam que ele vai mudar sem manter compatibilidade e não recomendam seu uso em produção. Por isso, o projeto foi feito com uma versão fixa, a 0.0.28.
+- **Quando usar cada um.** O Blood é uma boa escolha para experimentos e para módulos pequenos de WebAssembly. Para um produto que precisa de manutenção por anos, ferramentas maduras e muitas bibliotecas, o C# é a escolha mais segura.
 
 ## Compilar
 
